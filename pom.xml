@@ -26,7 +26,7 @@
         <repository><id>jitpack.io</id><url>https://jitpack.io</url></repository>
         <repository><id>mcmmo-repo</id><url>https://nexus.neetgames.com/repository/maven-public</url></repository>
         <repository><id>bg-repo</id><url>https://repo.bg-software.com/repository/api/</url></repository>
-        <repository><id>rosewood-repo</id><url>https://repo.rosewooddev.io/repository/public/</url></repository>
+        <repository><id>modrinth</id><url>https://api.modrinth.com/maven</url><releases><enabled>true</enabled></releases><snapshots><enabled>false</enabled></snapshots></repository>
     </repositories>
 
     <build>
@@ -88,6 +88,6 @@
         <dependency><groupId>com.jeff-media</groupId><artifactId>MorePersistentDataTypes</artifactId><version>2.4.0</version></dependency>
         <dependency><groupId>com.gmail.nossr50.mcMMO</groupId><artifactId>mcMMO</artifactId><version>2.1.222</version><scope>provided</scope></dependency>
         <dependency><groupId>com.bgsoftware</groupId><artifactId>WildStackerAPI</artifactId><version>2026.3</version><scope>provided</scope></dependency>
-        <dependency><groupId>dev.rosewood</groupId><artifactId>rosestacker</artifactId><version>1.5.9</version><scope>provided</scope></dependency>
+        <dependency><groupId>maven.modrinth</groupId><artifactId>Bt25s2nb</artifactId><version>d0YeeOKd</version><scope>provided</scope> <!-- RoseStacker 1.5.42 --></dependency>
     </dependencies>
 </project>
