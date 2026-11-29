@@ -6,7 +6,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>io.github.sefiraat</groupId>
     <artifactId>DankTech2</artifactId>
-    <version>1.1.04</version>
+    <version>1.1.05</version>
     <name>DankTech2</name>
     <description>Legacy-maintained DankTech2 mass-storage backpacks for modern Paper and Slimefun runtimes.</description>
     <url>https://github.com/wickidcow/DankTech2</url>
