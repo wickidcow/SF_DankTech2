@@ -99,13 +99,30 @@ jobs:
         if: >-
           (github.event_name == 'workflow_dispatch' &&
            github.ref_name == github.event.repository.default_branch) ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master' &&
+           contains(github.event.head_commit.message, '[release-danktech2-1.1.05]'))
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           TAG="v${LEGACY_VERSION}"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_REF" == "refs/heads/master" && "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$LEGACY_VERSION" = '1.1.05'
+            git log -1 --format=%B | grep -Fq '[release-danktech2-1.1.05]'
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')" = "$GITHUB_SHA"
+            for endpoint in "releases/tags/$TAG" "git/ref/tags/$TAG"; do
+              if gh api "repos/$GITHUB_REPOSITORY/$endpoint" >/dev/null 2>"$RUNNER_TEMP/release-absence.err"; then
+                echo "Refusing to reuse existing tag or release for explicit marker" >&2
+                exit 1
+              elif ! grep -Fq 'HTTP 404' "$RUNNER_TEMP/release-absence.err"; then
+                cat "$RUNNER_TEMP/release-absence.err" >&2
+                exit 1
+              fi
+            done
+          fi
           if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "$TAG" ]]; then
             echo "Refusing a release tag that does not match the project version" >&2
             exit 1
@@ -113,7 +130,7 @@ jobs:
           JAR="dist/${OUTPUT_NAME}"
           NOTES="docs/releases/${LEGACY_VERSION}.md"
           test -s "$NOTES"
-          # A retry may replace an asset only when the immutable source tag matches this build.
+          # Existing releases are read-only; a retry may only compare identical bytes.
           TAG_SOURCE="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}" \
             | awk 'index($2, "^{}") { peeled = $1; next } { direct = $1 } END { print peeled != "" ? peeled : direct }')"
           if [[ -n "$TAG_SOURCE" && "$TAG_SOURCE" != "$GITHUB_SHA" ]]; then
@@ -139,6 +156,29 @@ jobs:
             fi
             echo "Existing release is byte-identical; leaving published assets untouched."
           else
-            gh release create "$TAG" "$JAR" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            # Only create a missing tag, never update one. A tag-push or
+            # explicitly dispatched retry can retain an exact matching tag.
+            if [[ "$GITHUB_REF" == "refs/heads/master" && "$GITHUB_EVENT_NAME" == push ]]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')" = "$GITHUB_SHA"
+              test -z "$TAG_SOURCE"
+            fi
+            if [[ -z "$TAG_SOURCE" ]]; then
+              for endpoint in "releases/tags/$TAG" "git/ref/tags/$TAG"; do
+                if gh api "repos/$GITHUB_REPOSITORY/$endpoint" >/dev/null 2>"$RUNNER_TEMP/release-absence.err"; then
+                  echo "Refusing to reuse existing tag or release" >&2
+                  exit 1
+                elif ! grep -Fq 'HTTP 404' "$RUNNER_TEMP/release-absence.err"; then
+                  cat "$RUNNER_TEMP/release-absence.err" >&2
+                  exit 1
+                fi
+              done
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" >/dev/null
+            fi
+            test -s "$JAR"
+            unzip -tqq "$JAR"
+            gh release create "$TAG" "$JAR" --verify-tag --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --notes-file "$NOTES" --title "SF_DankTech2 $TAG"
+            mkdir -p verified-release
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$OUTPUT_NAME" --dir verified-release
+            cmp "$JAR" "verified-release/$OUTPUT_NAME"
           fi
