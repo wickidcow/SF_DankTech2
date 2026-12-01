@@ -13,6 +13,18 @@ class ImmutableReleaseWorkflowTest(unittest.TestCase):
         cls.workflow = WORKFLOW.read_text(encoding="utf-8")
         cls.publish = cls.workflow.split("- name: Publish raw JAR release asset", 1)[1]
 
+    def test_exact_version_marker_or_existing_explicit_routes(self):
+        expected = "        if: >-\n          (github.event_name == 'workflow_dispatch' &&\n           github.ref_name == github.event.repository.default_branch) ||\n          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||\n          (github.event_name == 'push' && github.ref == 'refs/heads/master' &&\n           contains(github.event.head_commit.message, '[release-danktech2-1.1.05]'))\n"
+        self.assertEqual(expected, self.publish[self.publish.index("        if: >-"):self.publish.index("        env:")])
+        self.assertIn("git log -1 --format=%B | grep -Fq '[release-danktech2-1.1.05]'", self.publish)
+        self.assertIn("test \"$LEGACY_VERSION\" = '1.1.05'", self.publish)
+        self.assertEqual(2, self.publish.count('test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq \'.object.sha\')" = "$GITHUB_SHA"'))
+        self.assertIn("elif ! grep -Fq 'HTTP 404'", self.publish)
+        self.assertIn('gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"', self.publish)
+        self.assertIn('gh release create "$TAG" "$JAR" --verify-tag', self.publish)
+        self.assertIn('cmp "$JAR" "verified-release/$OUTPUT_NAME"', self.publish)
+        self.assertNotIn("gh release edit", self.publish)
+
     def test_default_branch_push_never_publishes(self):
         self.assertIn("github.event_name == 'workflow_dispatch' &&", self.publish)
         self.assertIn("github.ref_name == github.event.repository.default_branch", self.publish)
@@ -30,7 +42,8 @@ class ImmutableReleaseWorkflowTest(unittest.TestCase):
 
     def test_only_missing_release_can_be_created(self):
         self.assertIn('if gh release view "$TAG"', self.publish)
-        self.assertIn('else\n            gh release create "$TAG"', self.publish)
+        self.assertIn('else\n            # Only create a missing tag', self.publish)
+        self.assertIn('gh release create "$TAG" "$JAR" --verify-tag', self.publish)
         self.assertIn('"$TAG_SOURCE" != "$GITHUB_SHA"', self.publish)
 
 
