@@ -66,7 +66,7 @@ public final class PackPreservationProbe extends JavaPlugin {
             String phase = System.getProperty("probe.phase", Files.exists(Path.of("probe-expected.yml")) ? "second" : "first");
             try {
                 if (Boolean.getBoolean("probe.expect-registry-refusal")) {
-                    registryRefusal();
+                    registryRefusal(phase);
                     evidence.add("PASS " + phase);
                     return;
                 }
@@ -104,11 +104,13 @@ public final class PackPreservationProbe extends JavaPlugin {
         }, 60L);
     }
 
-    private void registryRefusal() throws Exception {
+    private void registryRefusal(String phase) throws Exception {
+        boolean pending = phase.startsWith("pending-migration");
+        String reason = pending ? "pending migration" : "unreadable registry";
         check(Bukkit.isPrimaryThread(), "startup-refusal probe runs on real Paper server thread");
         check(Bukkit.getPluginManager().isPluginEnabled("Slimefun"), "published Slimefun remains enabled for refusal test");
         Plugin plugin = Bukkit.getPluginManager().getPlugin("DankTech2");
-        check(plugin != null && !plugin.isEnabled(), "unreadable existing registry leaves DankTech2 disabled");
+        check(plugin != null && !plugin.isEnabled(), reason + " leaves DankTech2 disabled");
         // Paper closes a disabled plugin's JAR. Reflecting on methods resolves
         // every signature, including numeric preparation types never loaded on
         // refusal. Inspect only the already-loaded singleton field instead.
@@ -116,15 +118,21 @@ public final class PackPreservationProbe extends JavaPlugin {
             plugin.getClass().getClassLoader());
         var singleton = configClass.getDeclaredField("instance");
         check(singleton.trySetAccessible() && singleton.get(null) == null,
-            "unreadable registry never initializes ConfigManager singleton");
+            reason + " never initializes ConfigManager singleton");
         check(HandlerList.getRegisteredListeners(plugin).isEmpty(), "disabled addon has no registered event listeners");
         check(Bukkit.getScheduler().getPendingTasks().stream().noneMatch(task -> task.getOwner() == plugin),
             "disabled addon has no pending scheduled tasks");
         check(SlimefunItem.getById("DK2_PACK_9") == null && SlimefunItem.getById("DK2_CRAFTER_1") == null,
-            "unreadable registry stops startup before pack or machine registration");
-        check(Arrays.equals(Files.readAllBytes(Path.of("probe-unreadable-registry-input.yml")),
+            reason + " stops startup before pack or machine registration");
+        Path registryInput = Path.of(pending ? "probe-pending-registry-input.yml" : "probe-unreadable-registry-input.yml");
+        check(Arrays.equals(Files.readAllBytes(registryInput),
             Files.readAllBytes(Path.of("plugins/DankTech2/dank_packs.yml"))),
             "refused registry remains byte-for-byte unchanged before shutdown");
+        if (pending) {
+            check(Arrays.equals(Files.readAllBytes(Path.of("probe-pending-receipt-input.bin")),
+                Files.readAllBytes(Path.of("plugins/DankTech2/doctor-pack-migration-pending/interrupted.receipt"))),
+                "pending receipt remains byte-for-byte unchanged before shutdown");
+        }
     }
 
     private void first() throws Throwable {
@@ -203,10 +211,38 @@ public final class PackPreservationProbe extends JavaPlugin {
             .get(Keys.TRASH_INSTANCE, PersistentDataType.TAG_CONTAINER)
             .get(PersistentTrashInstanceType.TRASH_ITEMS, PersistentDataType.BYTE_ARRAY));
         registry.saveAll();
+        if (Boolean.getBoolean("probe.pending-migration-restart")) {
+            pendingOrdinarySave(registry, maximumIdPack);
+        }
         Files.copy(Path.of("plugins/DankTech2/dank_packs.yml"), Path.of("probe-registry-before.yml"));
         chest.getWorld().save();
         check(Files.size(Path.of("plugins/DankTech2/dank_packs.yml")) > 0,
             "actual pack registry written before clean shutdown");
+    }
+
+    private void pendingOrdinarySave(ConfigManager registry, ItemStack maximumIdPack) throws Throwable {
+        Path data = Path.of("plugins/DankTech2");
+        Path disk = data.resolve("dank_packs.yml");
+        byte[] original = Files.readAllBytes(disk);
+        // Dirty the disposable memory registry BEFORE pending evidence exists.
+        long fixtureId = 73L;
+        check(registry.checkDankDeletion(fixtureId), "pending-save fixture ID is unused");
+        ItemStack dirty = (ItemStack) invoke(prepare, maximumIdPack, fixtureId);
+        registry.saveDankPack(dirty);
+        check(!registry.checkDankDeletion(fixtureId), "pending-save fixture has a dirty in-memory registry");
+        Path pending = Files.createDirectory(data.resolve("doctor-pack-migration-pending"));
+        byte[] evidenceBytes = new byte[]{68, 75, 82, 49, 0, 7};
+        Path receipt = Files.write(pending.resolve("dirty-save.receipt"), evidenceBytes);
+        registry.saveAll();
+        check(Arrays.equals(original, Files.readAllBytes(disk)), "pending evidence blocks dirty ordinary registry save");
+        check(Arrays.equals(evidenceBytes, Files.readAllBytes(receipt)), "ordinary save leaves pending evidence exact");
+        // Restore known fixture state before archiving only the test evidence.
+        registry.deletePack(fixtureId);
+        check(registry.checkDankDeletion(fixtureId) && !registry.checkDankDeletion(Long.MAX_VALUE), "dirty-save fixture restores original registry identities");
+        Files.move(receipt, Path.of("probe-dirty-save-receipt.bin"));
+        Files.delete(pending);
+        registry.saveAll();
+        check(Arrays.equals(original, Files.readAllBytes(disk)), "reconciled fixture registry returns to exact original bytes");
     }
 
     private void second() throws Throwable {

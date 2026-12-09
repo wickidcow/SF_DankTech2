@@ -119,8 +119,8 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/dank-numeric"
           python3 scripts/runtime/bootstrap_ci.py --paper-jar "$root/paper.jar" --java-home "$JAVA_HOME" --output "$root/bootstrap"
-          python3 scripts/runtime/run_probe.py --dank-jar "$PWD/dist/$OUTPUT_NAME" --slimefun-jar "$root/Slimefun-Legacy4.1.83.jar" --paper-jar "$root/paper.jar" --cached-server "$root/bootstrap" --java-home "$JAVA_HOME" --output "$root/proof" --gui-guards --numeric-preparation --legacy-alias-restart --unreadable-item-restart
-          for phase in first second legacy-alias unreadable-item; do
+          python3 scripts/runtime/run_probe.py --dank-jar "$PWD/dist/$OUTPUT_NAME" --slimefun-jar "$root/Slimefun-Legacy4.1.83.jar" --paper-jar "$root/paper.jar" --cached-server "$root/bootstrap" --java-home "$JAVA_HOME" --output "$root/proof" --gui-guards --numeric-preparation --legacy-alias-restart --unreadable-item-restart --pending-migration-restart
+          for phase in first second pending-migration pending-migration-repeat pending-migration-cleared legacy-alias unreadable-item; do
             log="$root/proof/server/native-$phase.log"
             grep -Fq 'Done (' "$log"
             grep -Fxq "PASS $phase" "$root/proof/server/probe-result-$phase.txt"
@@ -129,6 +129,10 @@ jobs:
               exit 1
             fi
           done
+          grep -Fq 'pending evidence blocks dirty ordinary registry save' "$root/proof/server/probe-result-first.txt"
+          grep -Fq 'pending receipt remains byte-for-byte unchanged before shutdown' "$root/proof/server/probe-result-pending-migration.txt"
+          grep -Fq 'pending receipt remains byte-for-byte unchanged before shutdown' "$root/proof/server/probe-result-pending-migration-repeat.txt"
+          grep -Fq 'detached numeric pack 4 retains exact native bytes after restart' "$root/proof/server/probe-result-pending-migration-cleared.txt"
           grep -Fq 'numeric pack reserve or filter classification exact' "$root/proof/server/probe-result-first.txt"
           grep -Fq 'detached numeric pack 3 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
           grep -Fq 'detached numeric pack 4 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
@@ -147,6 +151,8 @@ jobs:
             ${{ runner.temp }}/dank-numeric/proof/server/probe-result-*.txt
             ${{ runner.temp }}/dank-numeric/proof/server/probe-numeric-*.bin
             ${{ runner.temp }}/dank-numeric/proof/server/probe-numeric-codec-*.txt
+            ${{ runner.temp }}/dank-numeric/proof/server/probe-pending-*
+            ${{ runner.temp }}/dank-numeric/proof/server/probe-dirty-save-receipt.bin
           if-no-files-found: warn
       - name: Publish raw JAR release asset
         if: >-

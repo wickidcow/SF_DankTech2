@@ -30,6 +30,7 @@ parser.add_argument("--gui-guards", action="store_true")
 parser.add_argument("--numeric-preparation", action="store_true")
 parser.add_argument("--legacy-alias-restart", action="store_true")
 parser.add_argument("--unreadable-item-restart", action="store_true")
+parser.add_argument("--pending-migration-restart", action="store_true")
 args = parser.parse_args()
 if args.output.exists():
     raise SystemExit("Refusing to reuse an existing output directory; choose a fresh disposable path")
@@ -86,6 +87,7 @@ manifest = {"files": {str(p.relative_to(args.output)): digest(p) for p in [serve
     server / "plugins/Slimefun.jar", server / "server.jar", server / "plugins/PackPreservationProbe.jar",
     args.output / "PackPreservationProbe.java"]}, "java": java_version.stderr, "gui_guards": args.gui_guards,
     "expected_dank_version": expected_version, "numeric_preparation": args.numeric_preparation,
+    "pending_migration_restart": args.pending_migration_restart,
     "scope": "Real Paper inventory, PDC and registry; GUI refusal checks use a tracked Player-interface proxy, no connected players.",
     "results": []}
 (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -97,6 +99,8 @@ def run_phase(phase, expect_refusal=False):
         f"-Dprobe.expected-dank-version={expected_version}"]
     if expect_refusal:
         command.append("-Dprobe.expect-registry-refusal=true")
+    if args.pending_migration_restart:
+        command.append("-Dprobe.pending-migration-restart=true")
     registry_before_sha = digest(server / "plugins/DankTech2/dank_packs.yml") if expect_refusal else None
     if args.gui_guards:
         command.append("-Dprobe.gui-guards=true")
@@ -134,6 +138,29 @@ def run_phase(phase, expect_refusal=False):
 
 run_phase("first")
 run_phase("second")
+if args.pending_migration_restart:
+    registry = server / "plugins/DankTech2/dank_packs.yml"
+    before = registry.read_bytes()
+    (server / "probe-pending-registry-input.yml").write_bytes(before)
+    pending = registry.parent / "doctor-pack-migration-pending"
+    pending.mkdir()
+    # An incomplete receipt is intentional: even malformed evidence must block.
+    receipt_bytes = b"DKR1\x00interrupted-disposable-fixture"
+    receipt = pending / "interrupted.receipt"
+    receipt.write_bytes(receipt_bytes)
+    (server / "probe-pending-receipt-input.bin").write_bytes(receipt_bytes)
+    for phase in ("pending-migration", "pending-migration-repeat"):
+        run_phase(phase, expect_refusal=True)
+        if registry.read_bytes() != before or list(pending.iterdir()) != [receipt] or receipt.read_bytes() != receipt_bytes:
+            raise RuntimeError("Pending migration evidence or registry changed during refused startup/shutdown")
+        if "Pending Dank migration evidence prevents registry startup." not in (server / f"native-{phase}.log").read_text():
+            raise RuntimeError("Startup did not refuse for the expected pending-migration reason")
+    # Only this disposable fixture is archived; never auto-retire real receipts.
+    archived = server / "probe-pending-receipt-archived.bin"
+    receipt.rename(archived)
+    run_phase("pending-migration-cleared")
+    if list(pending.iterdir()) or archived.read_bytes() != receipt_bytes:
+        raise RuntimeError("Archived fixture evidence changed or a new pending operation appeared")
 if args.legacy_alias_restart:
     registry = server / "plugins/DankTech2/dank_packs.yml"
     before = registry.read_text()
