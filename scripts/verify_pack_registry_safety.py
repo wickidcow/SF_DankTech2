@@ -22,4 +22,10 @@ assert 'PackRegistryFile.save(configuration, file.toPath())' in manager
 assert loader.index('configuration.saveToString()') < loader.index('Files.createTempFile(')
 assert 'AtomicMoveNotSupportedException' in loader and 'output.force(true)' in loader
 assert 'if (this.configManager != null)' in main
+memory = manager.split('void replaceMigrationMemory(', 1)[1].split('private void requireMigrationManager()', 1)[0]
+assert memory.index('PackMigrationJournal.read(') < memory.index('dankPacks = staged;')
+assert memory.index('requireRegistryItems(current, inverse, null)') < memory.index('dankPacks = staged;')
+assert memory.index('"final memory before"') < memory.index('dankPacks = staged;') < memory.index('"memory publication readback"')
+assert memory.index('"final disk after"') < memory.index('dankPacks = staged;')
+assert 'saveAll(' not in memory and 'PackRegistryFile.save(' not in memory
 print('Pack registry initialization and staged-save boundaries passed.')

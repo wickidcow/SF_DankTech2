@@ -33,7 +33,7 @@ public class ConfigManager {
     @Getter
     private static ConfigManager instance;
 
-    private final FileConfiguration dankPacks;
+    private FileConfiguration dankPacks;
 
     public ConfigManager() {
         instance = null;
@@ -290,6 +290,92 @@ public class ConfigManager {
         return new PackMigrationReceipt(operation, player, slot, pack.id(), mappingDigest,
                 pack.reserve(), pack.changedSlots(), pack.before(), pack.after(),
                 replacement.registryBefore(), replacement.registryAfter());
+    }
+
+
+    /**
+     * Exact in-memory owner image for an independently held paired transaction.
+     * No disk save, no selection of authority, and no live caller.
+     */
+    byte[] migrationMemoryImage() throws IOException {
+        requireMigrationManager();
+        return RegistryReplacementImage.encode(dankPacks.saveToString());
+    }
+
+    /**
+     * Publishes only the approved target record into the actual in-memory owner.
+     * The physical owner and registry must remain exclusively held throughout.
+     * This is not a lease or a recovery entry point. A failure after publication
+     * retains the receipt and is not an instruction to replay or compensate.
+     */
+    void replaceMigrationMemory(PackMigrationJournal.Binding binding, byte[] expected,
+            byte[] replacement, RegistryAtomicReplacement.CustodyCheck custody) throws IOException {
+        if (binding == null || custody == null || expected == null || replacement == null
+                || expected.length == 0 || replacement.length == 0
+                || expected.length > RegistryBeforeImage.MAX_BYTES
+                || replacement.length > RegistryBeforeImage.MAX_BYTES) {
+            throw new IOException("Unqualified migration memory replacement");
+        }
+        byte[] before = expected.clone(), after = replacement.clone();
+        custody.requireHeld();
+        requireMigrationManager();
+        var directory = DankTech2.getInstance().getDataFolder().toPath();
+        var journal = PackMigrationRecoveryGate.journal(directory);
+        var target = directory.resolve("dank_packs.yml");
+        byte[] document = PackMigrationJournal.read(journal, binding);
+        var receipt = PackMigrationReceipt.decode(document);
+        RegistryReplacementImage.requireExact(receipt.registryBefore(), before, "approved memory before");
+        RegistryReplacementImage.requireExact(receipt.registryAfter(), after, "approved memory after");
+        RegistryReplacementImage.requireExact(before, migrationMemoryImage(), "current memory");
+        RegistryReplacementImage.requireExact(after, RegistryBeforeImage.capture(target).bytes(), "published disk");
+
+        FileConfiguration current = dankPacks;
+        String key = Long.toString(binding.packId());
+        String user = current.getString(key + ".last_user");
+        try {
+            FileConfiguration staged = PackRegistryFile.loadContents(
+                    java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(after)).toString());
+            if (user == null || !matchesRegistryMirror(current, key, user, receipt.packBefore())
+                    || !matchesRegistryMirror(staged, key, user, receipt.packAfter())) {
+                throw new IOException("Migration registry target identity or owner differs");
+            }
+            ItemStack originalItem = current.getItemStack(key + ".item");
+            ItemStack newItem = staged.getItemStack(key + ".item");
+            SlimefunItem registered = SlimefunItem.getByItem(originalItem);
+            if (!(registered instanceof DankPack) || SlimefunItem.getByItem(newItem) != registered) {
+                throw new IOException("Migration registry target is not the same registered Dank pack");
+            }
+            requireRegistryItems(current, staged, key);
+            RegistryReplacementImage.requireExact(after,
+                    RegistryReplacementImage.encode(staged.saveToString()), "staged memory round trip");
+            FileConfiguration inverse = PackRegistryFile.loadContents(
+                    java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(after)).toString());
+            inverse.set(key + ".item", ItemStack.deserializeBytes(receipt.packBefore()));
+            requireRegistryItems(current, inverse, null);
+            RegistryReplacementImage.requireExact(before,
+                    RegistryReplacementImage.encode(inverse.saveToString()), "staged memory inverse");
+
+            custody.requireHeld();
+            requireMigrationManager();
+            if (dankPacks != current) throw new IOException("Migration memory owner replaced");
+            RegistryReplacementImage.requireExact(before, migrationMemoryImage(), "final memory before");
+            RegistryReplacementImage.requireExact(after, RegistryBeforeImage.capture(target).bytes(), "final disk after");
+            if (!Arrays.equals(document, PackMigrationJournal.read(journal, binding))) {
+                throw new IOException("Migration receipt changed before memory publication");
+            }
+            dankPacks = staged;
+            RegistryReplacementImage.requireExact(after, migrationMemoryImage(), "memory publication readback");
+            custody.requireHeld();
+        } catch (InvalidConfigurationException failure) {
+            throw new IOException("Unable to decode approved registry memory replacement", failure);
+        }
+    }
+
+    private void requireMigrationManager() throws IOException {
+        if (!Bukkit.isPrimaryThread() || instance != this || DankTech2.getConfigManager() != this
+                || !DankTech2.getInstance().isEnabled()) {
+            throw new IOException("Unqualified active Dank registry owner");
+        }
     }
 
     private static void requireRegistryItems(FileConfiguration expected, FileConfiguration actual,

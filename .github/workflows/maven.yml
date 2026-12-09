@@ -136,6 +136,12 @@ jobs:
           grep -Fq 'numeric pack reserve or filter classification exact' "$root/proof/server/probe-result-first.txt"
           grep -Fq 'detached numeric pack 3 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
           grep -Fq 'detached numeric pack 4 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
+          grep -Fq 'native memory refuses stale input and lost custody without compensation' "$root/proof/server/probe-result-first.txt"
+          grep -Fq 'native paired transaction publishes exact physical memory and disk images' "$root/proof/server/probe-result-first.txt"
+          grep -Fq 'native paired transaction refuses replay and retains receipt' "$root/proof/server/probe-result-first.txt"
+          for phase in second pending-migration-cleared legacy-alias; do
+            grep -Fq 'paired transaction physical and registered mirror retain exact native bytes after restart' "$root/proof/server/probe-result-$phase.txt"
+          done
       - name: Retain native portable pack evidence
         if: always()
         uses: actions/upload-artifact@v7

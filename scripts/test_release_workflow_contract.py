@@ -60,6 +60,12 @@ class ImmutableReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("probe-result-pending-migration-cleared.txt", setup)
         self.assertIn('grep -Fxq "PASS $phase"', setup)
         self.assertIn("detached numeric pack 4 retains exact native bytes after restart", setup)
+        self.assertIn("native memory refuses stale input and lost custody without compensation", setup)
+        self.assertIn("native paired transaction publishes exact physical memory and disk images", setup)
+        self.assertIn("native paired transaction refuses replay and retains receipt", setup)
+        self.assertIn("for phase in second pending-migration-cleared legacy-alias", setup)
+        self.assertIn("paired transaction physical and registered mirror retain exact native bytes after restart", setup)
+        self.assertIn("probe-numeric-*.bin", setup)
         self.assertNotIn("continue-on-error", setup)
 
     def test_shell_continuations_have_exactly_one_backslash(self):

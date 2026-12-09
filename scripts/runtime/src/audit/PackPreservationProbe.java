@@ -276,8 +276,18 @@ public final class PackPreservationProbe extends JavaPlugin {
         check(!registry.checkDankDeletion(id(replacement)), "replacement remains registered after restart");
         check(!registry.checkDankDeletion(Long.MAX_VALUE), "Long.MAX_VALUE registry key and LONG payload survive restart");
         List<ItemStack> reread = registry.getAllPacks();
-        check(reread.size() == 2 && reread.contains(replacement) && reread.contains(max),
+        boolean paired = expected.contains("paired-5");
+        check(reread.size() == (paired ? 3 : 2) && reread.contains(replacement) && reread.contains(max),
             "ConfigManager rereads both exact saved rich items with no extra records");
+        if (paired) {
+            ItemStack physical = inventory.getItem(5);
+            byte[] exact = Files.readAllBytes(Path.of("probe-numeric-paired-5.bin"));
+            check(physical != null && Objects.equals(expected.getItemStack("paired-5"), physical)
+                && Arrays.equals(exact, physical.serializeAsBytes())
+                && reread.stream().filter(item -> id(item) == ORIGINAL_ID + 18).count() == 1
+                && reread.stream().anyMatch(item -> Arrays.equals(exact, item.serializeAsBytes())),
+                "paired transaction physical and registered mirror retain exact native bytes after restart");
+        }
         check(original.equals(invoke(prepare, replacement, ORIGINAL_ID)), "restarted clone reverses to exact original when only ID is restored");
         if (Boolean.getBoolean("probe.numeric-preparation")) {
             for (int i : List.of(3, 4)) {
@@ -559,6 +569,8 @@ public final class PackPreservationProbe extends JavaPlugin {
                     }
                     expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId, plan));
                     check(registry.checkDankDeletion(testId), "deleted registry record stays deleted");
+                    nativePairedTransaction(inventory, expected, registry, loader, planType, edit,
+                        nativeBag, owner, testId + 1);
                 }
                 int chestSlot = dank ? 3 : 4;
                 inventory.setItem(chestSlot, candidate);
@@ -575,6 +587,156 @@ public final class PackPreservationProbe extends JavaPlugin {
             throw combined;
         }
         check(ConfigManager.getInstance().checkDankDeletion(testId), "detached codec does not register fixture or edit registry");
+    }
+
+
+    /**
+     * Isolated native owner-side transaction using the real physical chest and
+     * registry, not a connected player or a production ownership lease.
+     */
+    private void nativePairedTransaction(Inventory inventory, YamlConfiguration expected, ConfigManager registry,
+            ClassLoader loader, Class<?> planType, Object edit, ItemStack source,
+            String packId, long packIdLong) throws Throwable {
+        check(Bukkit.getOnlinePlayers().isEmpty() && inventory.getItem(5) == null
+            && registry.checkDankDeletion(packIdLong), "paired native fixture has an empty owner slot and unused ID");
+        ItemStack fixture = (ItemStack) invoke(prepare, source, packIdLong);
+        inventory.setItem(5, fixture);
+        ItemStack physical = Objects.requireNonNull(inventory.getItem(5));
+        byte[] before = physical.serializeAsBytes();
+        registry.saveDankPack(physical);
+        registry.saveAll();
+        Object plan = planType.getConstructor(byte[].class, List.class).newInstance(before, List.of(edit));
+        Method receiptMethod = ConfigManager.class.getDeclaredMethod("prepareMigrationReceipt",
+            ItemStack.class, String.class, long.class, planType, java.util.UUID.class,
+            java.util.UUID.class, int.class, byte[].class);
+        receiptMethod.setAccessible(true);
+        var operation = new java.util.UUID(10, 20);
+        var playerLocator = new java.util.UUID(30, 40); // fixture binding only, not a real player
+        byte[] map = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("disposable paired native fixture".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Object receipt = invokeOn(receiptMethod, registry, physical, packId, packIdLong, plan,
+            operation, playerLocator, 5, map);
+        Class<?> receiptType = receipt.getClass();
+        Method encode = receiptType.getDeclaredMethod("encode");
+        Method afterGetter = receiptType.getDeclaredMethod("packAfter");
+        Method registryBefore = receiptType.getDeclaredMethod("registryBefore");
+        Method registryAfter = receiptType.getDeclaredMethod("registryAfter");
+        for (Method m : List.of(encode, afterGetter, registryBefore, registryAfter)) m.setAccessible(true);
+        byte[] document = (byte[]) encode.invoke(receipt);
+        byte[] after = (byte[]) afterGetter.invoke(receipt);
+        byte[] oldRegistry = (byte[]) registryBefore.invoke(receipt);
+        byte[] newRegistry = (byte[]) registryAfter.invoke(receipt);
+        Class<?> bindingType = loader.loadClass("io.github.sefiraat.danktech2.managers.PackMigrationJournal$Binding");
+        var bindingConstructor = bindingType.getDeclaredConstructor(java.util.UUID.class, java.util.UUID.class,
+            int.class, long.class, byte[].class, byte[].class);
+        bindingConstructor.setAccessible(true);
+        Object binding = bindingConstructor.newInstance(operation, playerLocator, 5, packIdLong, map,
+            java.security.MessageDigest.getInstance("SHA-256").digest(document));
+        Class<?> ownerType = loader.loadClass("io.github.sefiraat.danktech2.managers.PackMigrationTransaction$Owner");
+        Class<?> custodyType = loader.loadClass("io.github.sefiraat.danktech2.managers.RegistryAtomicReplacement$CustodyCheck");
+        Method memory = ConfigManager.class.getDeclaredMethod("migrationMemoryImage");
+        Method publish = ConfigManager.class.getDeclaredMethod("replaceMigrationMemory",
+            bindingType, byte[].class, byte[].class, custodyType);
+        memory.setAccessible(true);
+        publish.setAccessible(true);
+        Method execute = method(loader, "io.github.sefiraat.danktech2.managers.PackMigrationTransaction",
+            "execute", Path.class, Path.class, bindingType, byte[].class, ownerType);
+        Path directory = DankTech2.getInstance().getDataFolder().toPath();
+        Path disk = directory.resolve("dank_packs.yml");
+        Path journal = Files.createDirectory(directory.resolve("doctor-pack-migration-pending"),
+            java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+                java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
+        Path pending = journal.resolve(operation + ".receipt");
+        ItemStack[] untouched = snapshot(inventory);
+        Checked requireHeld = () -> {
+            if (!Bukkit.isPrimaryThread() || ConfigManager.getInstance() != registry
+                    || !Bukkit.getOnlinePlayers().isEmpty()) {
+                throw new java.io.IOException("Synthetic fixture owner retired");
+            }
+        };
+        Object custody = Proxy.newProxyInstance(loader, new Class<?>[]{custodyType}, (p, m, a) -> {
+            if (!m.getName().equals("requireHeld")) throw new AssertionError(m.getName());
+            requireHeld.run();
+            return null;
+        });
+        // No journal: reject without changing memory, physical slot or disk.
+        expectIo(() -> invokeOn(publish, registry, binding, oldRegistry, newRegistry, custody));
+        check(Arrays.equals(oldRegistry, (byte[]) invokeOn(memory, registry))
+            && Arrays.equals(oldRegistry, Files.readAllBytes(disk))
+            && Arrays.equals(before, inventory.getItem(5).serializeAsBytes()),
+            "native memory publication refuses missing journal without mutation");
+
+        Object owner = Proxy.newProxyInstance(loader, new Class<?>[]{ownerType}, (p, m, a) -> {
+            switch (m.getName()) {
+                case "requireHeld":
+                    if (a[0] != binding) throw new java.io.IOException("Wrong fixture binding");
+                    requireHeld.run();
+                    return null;
+                case "physical":
+                    return Objects.requireNonNull(inventory.getItem(5)).serializeAsBytes();
+                case "memoryRegistry":
+                    return invokeOn(memory, registry);
+                case "replaceMemoryRegistry":
+                    check(Arrays.equals(newRegistry, Files.readAllBytes(disk))
+                        && Arrays.equals(document, Files.readAllBytes(pending)),
+                        "native journal and disk after-image precede memory publication");
+                    expectIo(() -> invokeOn(publish, registry, binding, new byte[]{1}, a[1], custody));
+                    var visits = new java.util.concurrent.atomic.AtomicInteger();
+                    Object retiring = Proxy.newProxyInstance(loader, new Class<?>[]{custodyType}, (q, call, args) -> {
+                        if (!call.getName().equals("requireHeld")) throw new AssertionError(call.getName());
+                        if (visits.incrementAndGet() > 1) throw new java.io.IOException("Fixture lease lost before publication");
+                        requireHeld.run();
+                        return null;
+                    });
+                    expectIo(() -> invokeOn(publish, registry, binding, a[0], a[1], retiring));
+                    check(Arrays.equals(oldRegistry, (byte[]) invokeOn(memory, registry))
+                        && Arrays.equals(before, inventory.getItem(5).serializeAsBytes())
+                        && Arrays.equals(document, Files.readAllBytes(pending)),
+                        "native memory refuses stale input and lost custody without compensation");
+                    invokeOn(publish, registry, binding, a[0], a[1], custody);
+                    return null;
+                case "replacePhysical":
+                    requireHeld.run();
+                    check(Arrays.equals((byte[]) a[0], inventory.getItem(5).serializeAsBytes())
+                        && Arrays.equals(newRegistry, (byte[]) invokeOn(memory, registry)),
+                        "native memory publication precedes exact conditional physical update");
+                    inventory.setItem(5, ItemStack.deserializeBytes((byte[]) a[1]));
+                    return null;
+                default: throw new AssertionError(m.getName());
+            }
+        });
+        invoke(execute, directory, journal, binding, document, owner);
+        check(Arrays.equals(after, inventory.getItem(5).serializeAsBytes())
+            && Arrays.equals(newRegistry, (byte[]) invokeOn(memory, registry))
+            && Arrays.equals(newRegistry, Files.readAllBytes(disk))
+            && Arrays.equals(document, Files.readAllBytes(pending)),
+            "native paired transaction publishes exact physical memory and disk images");
+        for (int i = 0; i < untouched.length; i++) {
+            if (i == 5) continue;
+            ItemStack actual = inventory.getItem(i);
+            check(untouched[i] == null ? actual == null || actual.isEmpty()
+                : actual != null && Arrays.equals(untouched[i].serializeAsBytes(), actual.serializeAsBytes()),
+                "native paired transaction preserves unselected chest slot " + i);
+        }
+        expectIo(() -> invoke(execute, directory, journal, binding, document, owner));
+        check(Arrays.equals(after, inventory.getItem(5).serializeAsBytes())
+            && Arrays.equals(document, Files.readAllBytes(pending)),
+            "native paired transaction refuses replay and retains receipt");
+        expected.set("paired-5", nativeExpectation(inventory.getItem(5)));
+        Files.write(Path.of("probe-numeric-paired-5.bin"), after);
+        Files.write(Path.of("probe-numeric-paired-registry-after.bin"), newRegistry);
+        // Disposable fixture only: save the actual world then archive the known
+        // receipt to let the next normal test startup verify both copies.
+        Objects.requireNonNull(inventory.getLocation()).getWorld().save();
+        Files.move(pending, Path.of("probe-numeric-paired-receipt.bin"));
+        Files.delete(journal);
+        check(Arrays.equals(document, Files.readAllBytes(Path.of("probe-numeric-paired-receipt.bin"))),
+            "native fixture retains archived receipt before restart");
+    }
+
+    private static void expectIo(Checked action) throws Throwable {
+        try { action.run(); } catch (java.io.IOException expected) { return; }
+        throw new AssertionError("Expected refusal with IOException");
     }
 
     /**
