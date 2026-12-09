@@ -35,4 +35,13 @@ assert write.index('RegistryBeforeImage.capture(') < write.index('setItem(bindin
 assert write.index('setItem(binding.slot(), after)') < write.index('next.requireExact(capture())') < write.index('expectedInventory = next;')
 assert 'saveData(' not in physical and 'setItemMeta(' not in physical
 assert 'getItemOnCursor()' in physical and 'getTopInventory().getContents()' in physical
+assert memory.index('menuGeneration = new Object();') < memory.index('dankPacks = staged;')
+generation = manager.split('public boolean isCurrentMenuGeneration(', 1)[1].split('public void deletePack(', 1)[0]
+assert 'captured != menuGeneration' in generation and 'PackMigrationRecoveryGate.requireClear(' in generation
+dank = (root / 'src/main/java/io/github/sefiraat/danktech2/core/DankGUI.java').read_text()
+load_menu = dank.split('private boolean loadInstance(', 1)[1].split('private void saveInstance(', 1)[0]
+assert load_menu.index('isCurrentMenuGeneration(') < load_menu.index('DankPackAccess.loadExisting(')
+admin = (root / 'src/main/java/io/github/sefiraat/danktech2/core/AdminGUI.java').read_text()
+assert admin.index('isCurrentMenuGeneration(') < admin.index('AdminPackClone.replace(')
+assert admin.index('isCurrentMenuGeneration(') < admin.index('new DankGUI(')
 print('Pack registry initialization and staged-save boundaries passed.')

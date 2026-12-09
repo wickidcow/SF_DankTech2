@@ -47,13 +47,16 @@ public class AdminGUI extends ChestMenu {
     private final List<ItemStack> itemStacks;
     private int page = 1;
     private final int maxPages;
+    private final Object menuGeneration;
 
     public AdminGUI() {
         super("Dank Admin");
 
         ChestMenuUtils.drawBackground(this, BACKGROUND_SLOTS);
 
-        this.itemStacks = ConfigManager.getInstance().getAllPacks();
+        ConfigManager registry = ConfigManager.getInstance();
+        this.menuGeneration = registry.captureMenuGeneration();
+        this.itemStacks = registry.getAllPacks();
 
         maxPages = (int) Math.ceil(this.itemStacks.size() / 36D);
 
@@ -112,8 +115,14 @@ public class AdminGUI extends ChestMenu {
                 );
                 replaceExistingItem(9 + i, getDisplayDank(dank, dankPackInstance));
                 addMenuClickHandler(9 + i, (p, slot, item, action) -> {
+                    ConfigManager registry = ConfigManager.getInstance();
+                    if (registry == null || !registry.isCurrentMenuGeneration(menuGeneration)) {
+                        p.sendMessage(LEGACY.deserialize(ThemeType.ERROR.getColor()
+                            + "This Dank admin view is no longer current. Reopen it to continue."));
+                        p.closeInventory();
+                        return false;
+                    }
                     if (action.isRightClicked()) {
-                        ConfigManager registry = ConfigManager.getInstance();
                         try {
                             if (AdminPackClone.replace(dank, p.getInventory(), registry::checkDankDeletion,
                                 registry::saveDankPack, registry::deletePack)) {

@@ -34,6 +34,7 @@ public class ConfigManager {
     private static ConfigManager instance;
 
     private FileConfiguration dankPacks;
+    private Object menuGeneration = new Object();
 
     public ConfigManager() {
         instance = null;
@@ -363,6 +364,9 @@ public class ConfigManager {
             if (!Arrays.equals(document, PackMigrationJournal.read(journal, binding))) {
                 throw new IOException("Migration receipt changed before memory publication");
             }
+            // Retire all captured GUI handles before exposing the replacement registry.
+            // Even a failed readback must not allow a pre-migration menu to write old data.
+            menuGeneration = new Object();
             dankPacks = staged;
             RegistryReplacementImage.requireExact(after, migrationMemoryImage(), "memory publication readback");
             custody.requireHeld();
@@ -403,6 +407,28 @@ public class ConfigManager {
         }
         @Override public byte[] registryBefore() { return registryBefore.clone(); }
         @Override public byte[] registryAfter() { return registryAfter.clone(); }
+    }
+
+    /**
+     * A menu's captured registry generation is an invalidation token, not a
+     * storage lease. It cannot authorize migration or access to other owners.
+     */
+    public Object captureMenuGeneration() {
+        return menuGeneration;
+    }
+
+    public boolean isCurrentMenuGeneration(Object captured) {
+        if (captured == null || !Bukkit.isPrimaryThread() || instance != this
+                || DankTech2.getConfigManager() != this || !DankTech2.getInstance().isEnabled()
+                || captured != menuGeneration) {
+            return false;
+        }
+        try {
+            PackMigrationRecoveryGate.requireClear(DankTech2.getInstance().getDataFolder().toPath());
+            return captured == menuGeneration;
+        } catch (IOException | RuntimeException failure) {
+            return false;
+        }
     }
 
     public void deletePack(long id) {

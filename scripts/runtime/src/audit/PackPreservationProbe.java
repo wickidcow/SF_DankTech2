@@ -605,6 +605,17 @@ public final class PackPreservationProbe extends JavaPlugin {
         byte[] before = physical.serializeAsBytes();
         registry.saveDankPack(physical);
         registry.saveAll();
+        Object retainedGeneration = registry.captureMenuGeneration();
+        check(registry.isCurrentMenuGeneration(retainedGeneration), "native menu generation current before migration");
+        DankGUI retainedPackMenu = new DankGUI(DataTypeMethods.getCustom(physical.getItemMeta(),
+            Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE), physical);
+        AdminGUI retainedAdmin = new AdminGUI();
+        int retainedAdminSlot = -1;
+        List<ItemStack> visiblePacks = registry.getAllPacks();
+        for (int i = 0; i < visiblePacks.size(); i++) {
+            if (id(visiblePacks.get(i)) == packIdLong) retainedAdminSlot = 9 + i;
+        }
+        check(retainedAdminSlot >= 9 && retainedAdminSlot < 45, "native retained admin menu contains same-ID pack");
         Object plan = planType.getConstructor(byte[].class, List.class).newInstance(before, List.of(edit));
         Method receiptMethod = ConfigManager.class.getDeclaredMethod("prepareMigrationReceipt",
             ItemStack.class, String.class, long.class, planType, java.util.UUID.class,
@@ -680,6 +691,9 @@ public final class PackPreservationProbe extends JavaPlugin {
                     check(Arrays.equals(newRegistry, Files.readAllBytes(disk))
                         && Arrays.equals(document, Files.readAllBytes(pending)),
                         "native journal and disk after-image precede memory publication");
+                    check(!registry.isCurrentMenuGeneration(retainedGeneration)
+                        && registry.captureMenuGeneration() == retainedGeneration,
+                        "pending journal blocks captured menu before memory publication");
                     expectIo(() -> invokeOn(publish, registry, binding, new byte[]{1}, a[1], custody));
                     var visits = new java.util.concurrent.atomic.AtomicInteger();
                     Object retiring = Proxy.newProxyInstance(loader, new Class<?>[]{custodyType}, (q, call, args) -> {
@@ -694,6 +708,9 @@ public final class PackPreservationProbe extends JavaPlugin {
                         && Arrays.equals(document, Files.readAllBytes(pending)),
                         "native memory refuses stale input and lost custody without compensation");
                     invokeOn(publish, registry, binding, a[0], a[1], custody);
+                    check(registry.captureMenuGeneration() != retainedGeneration
+                        && !registry.isCurrentMenuGeneration(registry.captureMenuGeneration()),
+                        "memory publication retires generation and pending receipt blocks fresh menu");
                     return null;
                 case "replacePhysical":
                     requireHeld.run();
@@ -732,6 +749,35 @@ public final class PackPreservationProbe extends JavaPlugin {
         Files.delete(journal);
         check(Arrays.equals(document, Files.readAllBytes(Path.of("probe-numeric-paired-receipt.bin"))),
             "native fixture retains archived receipt before restart");
+        check(!registry.isCurrentMenuGeneration(retainedGeneration)
+            && registry.isCurrentMenuGeneration(registry.captureMenuGeneration())
+            && !registry.checkDankDeletion(packIdLong),
+            "reconciliation does not revive old same-ID menu generation");
+        List<String> menuCalls = new ArrayList<>();
+        Player rejected = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+            (proxy, api, args) -> {
+                if (api.getName().equals("sendMessage") || api.getName().equals("closeInventory")) {
+                    menuCalls.add(api.getName());
+                    return null;
+                }
+                throw new AssertionError("Retired menu reached Player." + api.getName());
+            });
+        for (int action = 0; action < 5; action++) {
+            menuCalls.clear();
+            switch (action) {
+                case 0 -> click(retainedAdmin, rejected, retainedAdminSlot, true, false);
+                case 1 -> click(retainedAdmin, rejected, retainedAdminSlot, false, false);
+                case 2 -> retainedPackMenu.open(rejected);
+                case 3 -> click(retainedPackMenu, rejected, 18, false, false);
+                case 4 -> click(retainedPackMenu, rejected, 27, true, true);
+                default -> throw new AssertionError("Unexpected retired menu action");
+            }
+            check(menuCalls.contains("sendMessage") && menuCalls.contains("closeInventory")
+                && Arrays.equals(after, inventory.getItem(5).serializeAsBytes())
+                && Arrays.equals(newRegistry, (byte[]) invokeOn(memory, registry))
+                && Arrays.equals(newRegistry, Files.readAllBytes(disk)),
+                "retired same-ID menu action " + action + " refuses before player or registry mutation");
+        }
     }
 
     private static void expectIo(Checked action) throws Throwable {
