@@ -47,6 +47,18 @@ class ImmutableReleaseWorkflowTest(unittest.TestCase):
         self.assertIn('"$TAG_SOURCE" != "$GITHUB_SHA"', self.publish)
 
 
+    def test_native_numeric_proof_precedes_any_publication(self):
+        setup = self.workflow.split("- name: Stage exact native numeric proof inputs", 1)[1]
+        setup = setup.split("- name: Publish raw JAR release asset", 1)[0]
+        self.assertIn("select(.id == 273", setup)
+        self.assertIn("gh release download v4.1.83", setup)
+        self.assertIn("sha256sum --check --strict", setup)
+        self.assertIn("--numeric-preparation", setup)
+        self.assertIn("--legacy-alias-restart --unreadable-item-restart", setup)
+        self.assertIn('grep -Fxq "PASS $phase"', setup)
+        self.assertIn("detached numeric pack 4 retains exact native bytes after restart", setup)
+        self.assertNotIn("continue-on-error", setup)
+
     def test_shell_continuations_have_exactly_one_backslash(self):
         # A doubled trailing slash becomes a literal argument, not a newline escape.
         for line in self.publish.splitlines():

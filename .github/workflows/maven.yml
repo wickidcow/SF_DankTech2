@@ -95,6 +95,58 @@ jobs:
           path: dist/${{ env.OUTPUT_NAME }}
           archive: false
           if-no-files-found: error
+      - name: Stage exact native numeric proof inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dank-numeric"
+          mkdir "$root"
+          gh release download v4.1.83 --repo wickidcow/Slimefun-Legacy --pattern Slimefun-Legacy4.1.83.jar --dir "$root"
+          echo "1be90c31dd69f42c3508e81b5575d38c57cdc12a9aa03923cf4d6774d1dc5f73  $root/Slimefun-Legacy4.1.83.jar" | sha256sum --check --strict
+          builds=$(curl -fsSL --retry 5 --retry-all-errors -H 'User-Agent: SF_DankTech2-CI (github.com/wickidcow/SF_DankTech2)' 'https://fill.papermc.io/v3/projects/paper/versions/26.3/builds')
+          url=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".url)' <<< "$builds")
+          sha=$(jq -er 'first(.[] | select(.id == 273 and .channel == "STABLE") | .downloads."server:default".checksums.sha256)' <<< "$builds")
+          [[ "$url" == https://fill-data.papermc.io/* && "$sha" == 2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364 ]]
+          curl -fsSL --retry 5 --retry-all-errors -o "$root/paper.jar" "$url"
+          echo "$sha  $root/paper.jar" | sha256sum --check --strict
+          printf '%s\n' "$url" > "$root/paper-url.txt"
+          sha256sum "$root/paper.jar" "$root/Slimefun-Legacy4.1.83.jar" "dist/$OUTPUT_NAME" > "$root/source-hashes.txt"
+      - name: Native portable pack and registry conservation (Paper 26.3 build 273)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/dank-numeric"
+          python3 scripts/runtime/bootstrap_ci.py --paper-jar "$root/paper.jar" --java-home "$JAVA_HOME" --output "$root/bootstrap"
+          python3 scripts/runtime/run_probe.py --dank-jar "$PWD/dist/$OUTPUT_NAME" --slimefun-jar "$root/Slimefun-Legacy4.1.83.jar" --paper-jar "$root/paper.jar" --cached-server "$root/bootstrap" --java-home "$JAVA_HOME" --output "$root/proof" --gui-guards --numeric-preparation --legacy-alias-restart --unreadable-item-restart
+          for phase in first second legacy-alias unreadable-item; do
+            log="$root/proof/server/native-$phase.log"
+            grep -Fq 'Done (' "$log"
+            grep -Fxq "PASS $phase" "$root/proof/server/probe-result-$phase.txt"
+            if grep -Eiq 'Thread failed main thread check|Accessing poi chunk|NoClassDefFoundError|NoSuchMethodError|Could not pass event' "$log"; then
+              cat "$log"
+              exit 1
+            fi
+          done
+          grep -Fq 'numeric pack reserve or filter classification exact' "$root/proof/server/probe-result-first.txt"
+          grep -Fq 'detached numeric pack 3 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
+          grep -Fq 'detached numeric pack 4 retains exact native bytes after restart' "$root/proof/server/probe-result-second.txt"
+      - name: Retain native portable pack evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dank-native-numeric-evidence
+          path: |
+            ${{ runner.temp }}/dank-numeric/paper-url.txt
+            ${{ runner.temp }}/dank-numeric/source-hashes.txt
+            ${{ runner.temp }}/dank-numeric/bootstrap/bootstrap.log
+            ${{ runner.temp }}/dank-numeric/proof/manifest.json
+            ${{ runner.temp }}/dank-numeric/proof/probe-compile.log
+            ${{ runner.temp }}/dank-numeric/proof/server/native-*.log
+            ${{ runner.temp }}/dank-numeric/proof/server/probe-result-*.txt
+            ${{ runner.temp }}/dank-numeric/proof/server/probe-numeric-*.bin
+          if-no-files-found: warn
       - name: Publish raw JAR release asset
         if: >-
           (github.event_name == 'workflow_dispatch' &&
