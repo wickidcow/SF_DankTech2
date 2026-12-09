@@ -2,12 +2,15 @@ package io.github.sefiraat.danktech2.managers;
 
 import io.github.sefiraat.danktech2.DankTech2;
 import io.github.sefiraat.danktech2.core.DankPackInstance;
+import io.github.sefiraat.danktech2.diagnostics.PackNumericPlan;
+import io.github.sefiraat.danktech2.diagnostics.PortablePackNumericPreparation;
 import io.github.sefiraat.danktech2.slimefun.packs.DankPack;
 import io.github.sefiraat.danktech2.utils.Keys;
 import io.github.sefiraat.danktech2.utils.datatypes.DataTypeMethods;
 import io.github.sefiraat.danktech2.utils.datatypes.PersistentDankInstanceType;
 import io.github.thebusybiscuit.slimefun4.api.items.SlimefunItem;
 import lombok.Getter;
+import org.bukkit.Bukkit;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -22,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.logging.Level;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public class ConfigManager {
@@ -95,6 +99,56 @@ public class ConfigManager {
             dankPacks.set(instance.getId() + ".last_user", instance.getLastUser());
             dankPacks.set(instance.getId() + ".item", registryItem);
         }
+    }
+
+    /**
+     * Read-only admission for a paired physical Dank pack and its existing registry
+     * mirror. The registry copy is recovery information, not a second stock ledger.
+     * This deliberately requires exact outer native bytes in BOTH copies; an
+     * independently changed selection, stale registry or ambiguous owner defers.
+     *
+     * <p>Called only on the ordinary Paper main thread, with an already detached
+     * physical snapshot supplied by a qualified caller. This does not enumerate
+     * physical copies, acquire a maintenance lease, persist the registry, or
+     * authorize any write. The caller must still prove these boundaries.</p>
+     */
+    public PortablePackNumericPreparation.Prepared prepareRegisteredNumeric(
+            ItemStack physicalSnapshot, String packId, long expectedId, PackNumericPlan plan) {
+        if (!Bukkit.isPrimaryThread() || instance != this || physicalSnapshot == null
+                || physicalSnapshot.isEmpty() || physicalSnapshot.getAmount() != 1
+                || packId == null || plan == null) {
+            throw new IllegalStateException("Unqualified Dank registry preparation");
+        }
+        SlimefunItem registered = SlimefunItem.getById(packId);
+        if (!(registered instanceof DankPack) || SlimefunItem.getByItem(physicalSnapshot) != registered) {
+            throw new IllegalStateException("Wrong registered Dank pack");
+        }
+        byte[] before = physicalSnapshot.serializeAsBytes();
+        if (!plan.matches(before)) throw new IllegalStateException("Stale physical Dank snapshot");
+        String key = Long.toString(expectedId);
+        DankPackInstance value = DataTypeMethods.getCustom(physicalSnapshot.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        if (value == null || value.getId() != expectedId || value.getLastUser() == null) {
+            throw new IllegalStateException("Wrong private Dank identity");
+        }
+        if (!matchesRegistryMirror(key, value.getLastUser(), before)) {
+            throw new IllegalStateException("Missing or divergent Dank registry mirror");
+        }
+        var prepared = PortablePackNumericPreparation.prepare(physicalSnapshot, packId, expectedId, plan);
+        if (instance != this || !Arrays.equals(before, physicalSnapshot.serializeAsBytes())
+                || !matchesRegistryMirror(key, value.getLastUser(), before)) {
+            throw new IllegalStateException("Dank registry changed during preparation");
+        }
+        return prepared;
+    }
+
+    private boolean matchesRegistryMirror(String key, String expectedUser, byte[] before) {
+        if (!dankPacks.isConfigurationSection(key) || !dankPacks.isString(key + ".last_user")
+                || !expectedUser.equals(dankPacks.getString(key + ".last_user"))) {
+            return false;
+        }
+        ItemStack mirror = dankPacks.getItemStack(key + ".item");
+        return mirror != null && Arrays.equals(before, mirror.serializeAsBytes());
     }
 
     public void deletePack(long id) {

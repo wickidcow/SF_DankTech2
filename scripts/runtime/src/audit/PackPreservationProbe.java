@@ -355,6 +355,37 @@ public final class PackPreservationProbe extends JavaPlugin {
                 Object repeated = invoke(numeric, candidate, owner, testId, repeatPlan);
                 check((int) resultType.getMethod("changedSlots").invoke(repeated) == 0
                     && Arrays.equals(after, (byte[]) resultType.getMethod("after").invoke(repeated)), "numeric preparation idempotent");
+                if (dank) {
+                    ConfigManager registry = ConfigManager.getInstance();
+                    Method paired = ConfigManager.class.getMethod("prepareRegisteredNumeric",
+                        ItemStack.class, String.class, long.class, planType);
+                    // The record is disposable test data, not an existing player's pack.
+                    check(registry.checkDankDeletion(testId), "paired fixture registry initially absent");
+                    expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId, plan));
+                    try {
+                        registry.saveDankPack(nativeBag);
+                        Object pairedResult = invokeOn(paired, registry, nativeBag, owner, testId, plan);
+                        check(Arrays.equals(before, (byte[]) resultType.getMethod("before").invoke(pairedResult))
+                            && (long) resultType.getMethod("reserve").invoke(pairedResult) == (long) Integer.MAX_VALUE + 37
+                            && (int) resultType.getMethod("changedSlots").invoke(pairedResult) == 1,
+                            "paired registry mirror is not counted as additional stock");
+                        check(Arrays.equals(before, nativeBag.serializeAsBytes())
+                            && registry.getAllPacks().stream().anyMatch(item -> Arrays.equals(before, item.serializeAsBytes())),
+                            "paired preparation does not publish either after-image");
+                        expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId + 1, plan));
+                        // A registry copy from a different migration epoch must not
+                        // be silently overwritten using the old physical snapshot.
+                        registry.saveDankPack(candidate);
+                        expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId, plan));
+                        check(registry.getAllPacks().stream().anyMatch(item -> Arrays.equals(after, item.serializeAsBytes()))
+                            && Arrays.equals(before, nativeBag.serializeAsBytes()),
+                            "divergent registry and physical pack remain unchanged");
+                    } finally {
+                        registry.deletePack(testId);
+                    }
+                    expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId, plan));
+                    check(registry.checkDankDeletion(testId), "deleted registry record stays deleted");
+                }
                 int chestSlot = dank ? 3 : 4;
                 inventory.setItem(chestSlot, candidate);
                 expected.set("numeric-" + chestSlot, nativeExpectation(candidate));
@@ -719,6 +750,10 @@ public final class PackPreservationProbe extends JavaPlugin {
         Method method = Class.forName(className, true, loader).getDeclaredMethod(name, parameters);
         method.setAccessible(true);
         return method;
+    }
+
+    private static Object invokeOn(Method method, Object owner, Object... arguments) throws Throwable {
+        try { return method.invoke(owner, arguments); } catch (InvocationTargetException failure) { throw failure.getCause(); }
     }
 
     private static Object invoke(Method method, Object... arguments) throws Throwable {
