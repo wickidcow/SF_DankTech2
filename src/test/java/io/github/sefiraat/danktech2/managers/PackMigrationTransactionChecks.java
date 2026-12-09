@@ -33,7 +33,7 @@ final class PackMigrationTransactionChecks {
         boolean held = true, failMemory, failPhysical, wrongMemory, wrongPhysical, loseAfterPhysical;
         Fixture(Path root) throws Exception {
             registry = Files.createDirectory(root.resolve("registry"));
-            journal = Files.createDirectory(root.resolve("journal"), PosixFilePermissions.asFileAttribute(
+            journal = Files.createDirectory(PackMigrationRecoveryGate.journal(registry), PosixFilePermissions.asFileAttribute(
                     PosixFilePermissions.fromString("rwx------")));
             target = Files.write(registry.resolve("dank_packs.yml"), OLD);
             UUID operation = UUID.randomUUID(), player = UUID.randomUUID();
@@ -91,6 +91,12 @@ final class PackMigrationTransactionChecks {
         reject(existing::execute);
         check(existing.state() == PackMigrationReceipt.State.ALL_BEFORE);
         check(existing.memoryWrites == 0 && existing.physicalWrites == 0);
+        Fixture pendingOther = new Fixture(Files.createDirectory(root.resolve("pendingOther")));
+        Path foreignReceipt = Files.write(pendingOther.journal.resolve("other.receipt"), FOREIGN);
+        reject(pendingOther::execute);
+        check(!pendingOther.receiptExists() && pendingOther.memoryWrites == 0 && pendingOther.physicalWrites == 0);
+        check(Arrays.equals(FOREIGN, Files.readAllBytes(foreignReceipt)));
+        check(Arrays.equals(OLD, Files.readAllBytes(pendingOther.target)));
         Fixture memory = new Fixture(Files.createDirectory(root.resolve("memory")));
         memory.failMemory = true;
         reject(memory::execute);

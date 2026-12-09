@@ -64,6 +64,7 @@ public class DankTech2 extends JavaPlugin implements SlimefunAddon {
         getLogger().info("✦ 🎒 Loading DankTech2... ✦ | Original DankTech2 by Sefiraat | Maintained by wickidcow");
 
         // A failed pack registry must stop startup before any item handler can treat packs as deleted.
+        this.configManager = null; // Never save a stale manager if startup is refused.
         this.configManager = new ConfigManager();
         tryUpdate();
         setupSlimefun();

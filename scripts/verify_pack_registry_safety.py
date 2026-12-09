@@ -11,6 +11,10 @@ for registration in ('setupSlimefun();', 'LegacyDoctorBridge.register(this);', '
     assert load < startup.index(registration), registration
 constructor = manager.split('public ConfigManager() {', 1)[1].split('\n    }', 1)[0]
 assert constructor.index('instance = null;') < constructor.index('getConfig(') < constructor.index('instance = this;')
+assert constructor.index('PackMigrationRecoveryGate.requireClear(') < constructor.index('saveDefaultConfig()') < constructor.index('getConfig(')
+assert startup.index('this.configManager = null;') < load
+save = manager.split('private void saveConfig(', 1)[1].split('public void saveDankPack(', 1)[0]
+assert save.index('PackMigrationRecoveryGate.requireClear(') < save.index('PackRegistryFile.save(')
 read = manager.split('private FileConfiguration getConfig(', 1)[1].split('private void updateConfig(', 1)[0]
 assert 'PackRegistryFile.load(file.toPath())' in read and 'throw new IllegalStateException(' in read
 assert 'e.printStackTrace()' not in read

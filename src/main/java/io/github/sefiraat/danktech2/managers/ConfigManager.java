@@ -37,6 +37,12 @@ public class ConfigManager {
 
     public ConfigManager() {
         instance = null;
+        try {
+            PackMigrationRecoveryGate.requireClear(DankTech2.getInstance().getDataFolder().toPath());
+        } catch (IOException failure) {
+            throw new IllegalStateException("Pending Dank migration evidence prevents registry startup."
+                    + " Reconcile the original evidence before restarting.", failure);
+        }
         DankTech2.getInstance().saveDefaultConfig();
         this.dankPacks = getConfig("dank_packs.yml", false);
         instance = this;
@@ -82,6 +88,7 @@ public class ConfigManager {
     private void saveConfig(FileConfiguration configuration, String filename) {
         File file = new File(DankTech2.getInstance().getDataFolder(), filename);
         try {
+            PackMigrationRecoveryGate.requireClear(file.toPath().getParent());
             PackRegistryFile.save(configuration, file.toPath());
         } catch (IOException | RuntimeException exception) {
             DankTech2.getInstance().getLogger().log(Level.SEVERE,

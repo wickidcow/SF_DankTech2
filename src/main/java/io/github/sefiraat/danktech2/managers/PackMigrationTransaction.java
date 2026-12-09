@@ -38,6 +38,8 @@ final class PackMigrationTransaction {
         PackMigrationReceipt receipt = PackMigrationReceipt.decode(document);
         byte[] packBefore = receipt.packBefore(), packAfter = receipt.packAfter();
         byte[] registryBefore = receipt.registryBefore(), registryAfter = receipt.registryAfter();
+        owner.requireHeld(binding);
+        PackMigrationRecoveryGate.requireNewOperation(registryDirectory, journalDirectory);
         Path target = registryDirectory.resolve("dank_packs.yml");
         requireState(owner, binding, target, packBefore, registryBefore, registryBefore);
         PackMigrationJournal.publish(journalDirectory, binding, document);
