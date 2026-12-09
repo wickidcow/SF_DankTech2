@@ -28,4 +28,11 @@ assert memory.index('requireRegistryItems(current, inverse, null)') < memory.ind
 assert memory.index('"final memory before"') < memory.index('dankPacks = staged;') < memory.index('"memory publication readback"')
 assert memory.index('"final disk after"') < memory.index('dankPacks = staged;')
 assert 'saveAll(' not in memory and 'PackRegistryFile.save(' not in memory
+physical = (root / 'src/main/java/io/github/sefiraat/danktech2/managers/PlayerPackMigrationOwner.java').read_text()
+write = physical.split('public void replacePhysical(', 1)[1].split('private void requireContext()', 1)[0]
+assert write.index('PackMigrationJournal.read(') < write.index('setItem(binding.slot(), after)')
+assert write.index('RegistryBeforeImage.capture(') < write.index('setItem(binding.slot(), after)')
+assert write.index('setItem(binding.slot(), after)') < write.index('next.requireExact(capture())') < write.index('expectedInventory = next;')
+assert 'saveData(' not in physical and 'setItemMeta(' not in physical
+assert 'getItemOnCursor()' in physical and 'getTopInventory().getContents()' in physical
 print('Pack registry initialization and staged-save boundaries passed.')
