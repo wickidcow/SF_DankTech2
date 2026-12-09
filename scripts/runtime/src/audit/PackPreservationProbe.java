@@ -194,6 +194,7 @@ public final class PackPreservationProbe extends JavaPlugin {
         expected.set("trash", nativeExpectation(upgradedTrash));
         expected.set("maximum-id-pack", nativeExpectation(maximumIdPack));
         expected.set("original", nativeExpectation(original));
+        if (Boolean.getBoolean("probe.numeric-preparation")) numericPreparation(inventory, expected);
         expected.save(Path.of("probe-expected.yml").toFile());
         Files.write(Path.of("probe-trash-filter-before.bin"), upgradedTrash.getItemMeta().getPersistentDataContainer()
             .get(Keys.TRASH_INSTANCE, PersistentDataType.TAG_CONTAINER)
@@ -239,6 +240,15 @@ public final class PackPreservationProbe extends JavaPlugin {
         check(reread.size() == 2 && reread.contains(replacement) && reread.contains(max),
             "ConfigManager rereads both exact saved rich items with no extra records");
         check(original.equals(invoke(prepare, replacement, ORIGINAL_ID)), "restarted clone reverses to exact original when only ID is restored");
+        if (Boolean.getBoolean("probe.numeric-preparation")) {
+            for (int i : List.of(3, 4)) {
+                ItemStack actual = inventory.getItem(i);
+                check(Objects.equals(expected.getItemStack("numeric-" + i), actual)
+                    && Arrays.equals(Files.readAllBytes(Path.of("probe-numeric-" + i + ".bin")), actual.serializeAsBytes()),
+                    "detached numeric pack " + i + " retains exact native bytes after restart");
+            }
+            check(registry.checkDankDeletion(ORIGINAL_ID + 17), "numeric codec created no persisted registry entry");
+        }
         verifyDank(max);
         TrashPackInstance trashData = readTrash(trash.getItemMeta());
         check(trashData.getId() == ORIGINAL_ID && trashData.getTier() == 9,
@@ -246,6 +256,107 @@ public final class PackPreservationProbe extends JavaPlugin {
         check(trashData.getItems().length == 18 && richItem(Material.DIAMOND_SWORD, "filter_0").equals(trashData.getItems()[0])
             && richItem(Material.EMERALD, "filter_17").equals(trashData.getItems()[17]),
             "historical filter array and rich metadata reread exactly after restart");
+    }
+
+    /** Exact native codec preparation only; the fixture writes detached results into a disposable chest. */
+    private void numericPreparation(Inventory inventory, YamlConfiguration expected) throws Throwable {
+        ItemStack child = Objects.requireNonNull(SlimefunItem.getById("STEEL_INGOT")).getItem().clone();
+        ItemMeta cm = child.getItemMeta();
+        cm.getPersistentDataContainer().set(key("outside:numeric_control"), PersistentDataType.LONG, Long.MAX_VALUE);
+        var component = cm.getCustomModelDataComponent();
+        component.setFloats(List.of(0f, 42f));
+        component.setFlags(List.of(true, false));
+        component.setStrings(List.of("control"));
+        cm.setCustomModelDataComponent(component);
+        check(child.setItemMeta(cm), "native numeric child metadata accepted");
+        child = ItemStack.deserializeBytes(child.serializeAsBytes());
+        byte[] childBytes = child.serializeAsBytes();
+        long testId = ORIGINAL_ID + 17;
+        ClassLoader loader = DankTech2.getInstance().getClass().getClassLoader();
+        Class<?> editType = loader.loadClass("io.github.sefiraat.danktech2.diagnostics.PackNumericPlan$Edit");
+        Class<?> planType = loader.loadClass("io.github.sefiraat.danktech2.diagnostics.PackNumericPlan");
+        Method numeric = method(loader, "io.github.sefiraat.danktech2.diagnostics.PortablePackNumericPreparation",
+            "prepare", ItemStack.class, String.class, long.class, planType);
+        for (boolean dank : List.of(true, false)) {
+            String owner = dank ? "DK2_PACK_9" : "DK2_TRASH_9";
+            ItemStack bag = Objects.requireNonNull(SlimefunItem.getById(owner)).getItem().clone();
+            ItemMeta bm = bag.getItemMeta();
+            NamespacedKey instanceKey = dank ? Keys.DANK_INSTANCE : Keys.TRASH_INSTANCE;
+            NamespacedKey arrayKey = dank ? PersistentDankInstanceType.DANK_ITEMS : PersistentTrashInstanceType.TRASH_ITEMS;
+            int slot = dank ? 8 : 17;
+            if (dank) {
+                DankPackInstance value = new DankPackInstance(testId, 9);
+                value.setLastUser("NumericProbe");
+                value.setItem(0, richItem(Material.COBBLESTONE, "unselected_numeric"));
+                value.setAmount(0, 37);
+                value.setItem(slot, child);
+                value.setAmount(slot, Integer.MAX_VALUE);
+                DataTypeMethods.setCustom(bm, instanceKey, PersistentDankInstanceType.TYPE, value);
+            } else {
+                TrashPackInstance value = new TrashPackInstance(testId, 9);
+                value.setItem(0, richItem(Material.COBBLESTONE, "unselected_filter"));
+                value.setItem(slot, child);
+                DataTypeMethods.setCustom(bm, instanceKey, PersistentTrashInstanceType.TYPE, value);
+            }
+            PersistentDataContainer original = bm.getPersistentDataContainer().get(instanceKey, PersistentDataType.TAG_CONTAINER);
+            opaque(original);
+            bm.getPersistentDataContainer().set(instanceKey, PersistentDataType.TAG_CONTAINER, original);
+            bm.getPersistentDataContainer().set(key("outside:bag_numeric_control"), PersistentDataType.LONG, Long.MAX_VALUE);
+            check(bag.setItemMeta(bm), "numeric pack fixture accepted");
+            ItemStack nativeBag = ItemStack.deserializeBytes(bag.serializeAsBytes());
+            byte[] before = nativeBag.serializeAsBytes();
+            Object edit = editType.getConstructor(int.class, byte[].class, String.class, Float.class, int.class)
+                .newInstance(slot, childBytes, "STEEL_INGOT", 0f, 123456);
+            Object plan = planType.getConstructor(byte[].class, List.class).newInstance(before, List.of(edit));
+            Object result = invoke(numeric, nativeBag, owner, testId, plan);
+            Class<?> resultType = result.getClass();
+            byte[] after = (byte[]) resultType.getMethod("after").invoke(result);
+            check(Arrays.equals(before, (byte[]) resultType.getMethod("before").invoke(result))
+                && Arrays.equals(before, nativeBag.serializeAsBytes()), "exact pack source untouched");
+            check((int) resultType.getMethod("changedSlots").invoke(result) == 1
+                && (long) resultType.getMethod("reserve").invoke(result) == (dank ? (long) Integer.MAX_VALUE + 37 : 0),
+                "numeric pack reserve or filter classification exact");
+            ItemStack candidate = ItemStack.deserializeBytes(after);
+            PersistentDataContainer actual = candidate.getItemMeta().getPersistentDataContainer().get(instanceKey, PersistentDataType.TAG_CONTAINER);
+            ItemStack selected;
+            if (dank) {
+                DankPackInstance value = DataTypeMethods.getCustom(candidate.getItemMeta(), Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+                check(value.getId() == testId && value.getAmount(slot) == Integer.MAX_VALUE
+                    && value.getAmount(0) == 37 && "NumericProbe".equals(value.getLastUser()), "native Dank ledger unchanged");
+                selected = value.getItem(slot);
+            } else {
+                TrashPackInstance value = DataTypeMethods.getCustom(candidate.getItemMeta(), Keys.TRASH_INSTANCE, PersistentTrashInstanceType.TYPE);
+                check(value.getId() == testId && value.getTier() == 9, "native Trash identity and tier unchanged");
+                selected = value.getItem(slot);
+            }
+            check(selected.getItemMeta().getCustomModelDataComponent().getFloats().equals(List.of(123456f, 42f))
+                && selected.getItemMeta().getCustomModelDataComponent().getFlags().equals(List.of(true, false))
+                && selected.getItemMeta().getCustomModelDataComponent().getStrings().equals(List.of("control")),
+                "numeric first float only; other model lanes exact");
+            ItemMeta restored = candidate.getItemMeta();
+            actual.set(arrayKey, PersistentDataType.BYTE_ARRAY, original.get(arrayKey, PersistentDataType.BYTE_ARRAY));
+            restored.getPersistentDataContainer().set(instanceKey, PersistentDataType.TAG_CONTAINER, actual);
+            ItemStack inverse = candidate.clone();
+            check(inverse.setItemMeta(restored) && Arrays.equals(before, inverse.serializeAsBytes()), "native inverse exact whole pack bytes");
+            expectRuntime(() -> invoke(numeric, nativeBag, owner, testId + 1, plan));
+            expectRuntime(() -> invoke(numeric, candidate, owner, testId, plan));
+            Object stale = editType.getConstructor(int.class, byte[].class, String.class, Float.class, int.class)
+                .newInstance(slot, childBytes, "STEEL_INGOT", 42f, 123456);
+            Object stalePlan = planType.getConstructor(byte[].class, List.class).newInstance(before, List.of(stale));
+            expectRuntime(() -> invoke(numeric, nativeBag, owner, testId, stalePlan));
+            check(Arrays.equals(before, nativeBag.serializeAsBytes()), "stale native pack plans never modify original");
+            Object repeatEdit = editType.getConstructor(int.class, byte[].class, String.class, Float.class, int.class)
+                .newInstance(slot, selected.serializeAsBytes(), "STEEL_INGOT", 123456f, 123456);
+            Object repeatPlan = planType.getConstructor(byte[].class, List.class).newInstance(after, List.of(repeatEdit));
+            Object repeated = invoke(numeric, candidate, owner, testId, repeatPlan);
+            check((int) resultType.getMethod("changedSlots").invoke(repeated) == 0
+                && Arrays.equals(after, (byte[]) resultType.getMethod("after").invoke(repeated)), "numeric preparation idempotent");
+            int chestSlot = dank ? 3 : 4;
+            inventory.setItem(chestSlot, candidate);
+            expected.set("numeric-" + chestSlot, nativeExpectation(candidate));
+            Files.write(Path.of("probe-numeric-" + chestSlot + ".bin"), after);
+        }
+        check(ConfigManager.getInstance().checkDankDeletion(testId), "detached codec does not register fixture or edit registry");
     }
 
     private ItemStack trashUpgrade() throws Throwable {

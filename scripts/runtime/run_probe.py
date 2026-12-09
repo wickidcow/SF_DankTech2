@@ -27,6 +27,7 @@ parser.add_argument("--cached-server", required=True, type=Path)
 parser.add_argument("--java-home", required=True, type=Path)
 parser.add_argument("--output", required=True, type=Path)
 parser.add_argument("--gui-guards", action="store_true")
+parser.add_argument("--numeric-preparation", action="store_true")
 parser.add_argument("--legacy-alias-restart", action="store_true")
 parser.add_argument("--unreadable-item-restart", action="store_true")
 args = parser.parse_args()
@@ -82,7 +83,7 @@ with zipfile.ZipFile(args.dank_jar) as plugin_archive:
 manifest = {"files": {str(p.relative_to(args.output)): digest(p) for p in [server / "plugins/DankTech2.jar",
     server / "plugins/Slimefun.jar", server / "server.jar", server / "plugins/PackPreservationProbe.jar",
     args.output / "PackPreservationProbe.java"]}, "java": java_version.stderr, "gui_guards": args.gui_guards,
-    "expected_dank_version": expected_version,
+    "expected_dank_version": expected_version, "numeric_preparation": args.numeric_preparation,
     "scope": "Real Paper inventory, PDC and registry; GUI refusal checks use a tracked Player-interface proxy, no connected players.",
     "results": []}
 (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -97,6 +98,8 @@ def run_phase(phase, expect_refusal=False):
     registry_before_sha = digest(server / "plugins/DankTech2/dank_packs.yml") if expect_refusal else None
     if args.gui_guards:
         command.append("-Dprobe.gui-guards=true")
+    if args.numeric_preparation:
+        command.append("-Dprobe.numeric-preparation=true")
     command += ["-jar", "server.jar", "--nogui"]
     with (server / f"native-{phase}.log").open("wb") as output:
         process = subprocess.Popen(command, cwd=server, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
