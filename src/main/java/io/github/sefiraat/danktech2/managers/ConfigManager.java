@@ -195,6 +195,107 @@ public class ConfigManager {
         @Override public byte[] registryBefore() { return registryBefore.clone(); }
     }
 
+
+    /**
+     * Prepares the complete replacement registry image without changing either
+     * live copy. The whole registry must be clean and canonically round-trip,
+     * not merely the target record. Original noncanonical documents, including
+     * historical aliases which require rewriting, deliberately defer.
+     *
+     * <p>This is evidence for a future paired transaction, not authorization
+     * to save the registry or replace a physical item independently.</p>
+     */
+    public PersistedRegistryReplacement preparePersistedRegistryReplacement(
+            ItemStack physicalSnapshot, String packId, long expectedId, PackNumericPlan plan) {
+        if (!Bukkit.isPrimaryThread() || instance != this) {
+            throw new IllegalStateException("Unqualified registry replacement preparation");
+        }
+        var file = DankTech2.getInstance().getDataFolder().toPath().resolve("dank_packs.yml");
+        try {
+            RegistryBeforeImage disk = RegistryBeforeImage.capture(file);
+            byte[] before = disk.bytes();
+            FileConfiguration original = PackRegistryFile.loadContents(disk.contents());
+            byte[] canonicalBefore = RegistryReplacementImage.encode(original.saveToString());
+            byte[] memoryBefore = RegistryReplacementImage.encode(dankPacks.saveToString());
+            RegistryReplacementImage.requireExact(before, canonicalBefore, "original document");
+            RegistryReplacementImage.requireExact(before, memoryBefore, "whole memory/disk epoch");
+            requireRegistryItems(original, dankPacks, null);
+
+            var pack = prepareRegisteredNumeric(physicalSnapshot, packId, expectedId, plan);
+            String key = Long.toString(expectedId);
+            DankPackInstance value = DataTypeMethods.getCustom(physicalSnapshot.getItemMeta(),
+                    Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+            if (value == null || value.getId() != expectedId || value.getLastUser() == null
+                    || !matchesRegistryMirror(original, key, value.getLastUser(), pack.before())) {
+                throw new IOException("Unqualified original registry record");
+            }
+            FileConfiguration staged = PackRegistryFile.loadContents(disk.contents());
+            if (pack.changedSlots() > 0) {
+                ItemStack replacement = ItemStack.deserializeBytes(pack.after());
+                if (!Arrays.equals(pack.after(), replacement.serializeAsBytes())) {
+                    throw new IOException("Registry replacement native payload changed");
+                }
+                staged.set(key + ".item", replacement);
+            }
+            byte[] after = RegistryReplacementImage.encode(staged.saveToString());
+            FileConfiguration reread = PackRegistryFile.loadContents(
+                    new String(after, java.nio.charset.StandardCharsets.UTF_8));
+            if (!matchesRegistryMirror(reread, key, value.getLastUser(), pack.after())) {
+                throw new IOException("Prepared registry record did not round trip");
+            }
+            requireRegistryItems(original, reread, key);
+            byte[] rereadAfter = RegistryReplacementImage.encode(reread.saveToString());
+            if (pack.changedSlots() > 0) {
+                reread.set(key + ".item", ItemStack.deserializeBytes(pack.before()));
+            }
+            requireRegistryItems(original, reread, null);
+            byte[] inverse = RegistryReplacementImage.encode(reread.saveToString());
+            RegistryReplacementImage images = RegistryReplacementImage.prove(before, after,
+                    canonicalBefore, memoryBefore, rereadAfter, inverse, pack.changedSlots());
+
+            // No save is allowed to manufacture agreement. Recheck the complete
+            // memory epoch, all item records, original file identity and physical
+            // evidence before returning the detached pair.
+            RegistryReplacementImage.requireExact(before,
+                    RegistryReplacementImage.encode(dankPacks.saveToString()), "final memory epoch");
+            requireRegistryItems(original, dankPacks, null);
+            if (!disk.stillMatches(file) || instance != this
+                    || !Arrays.equals(pack.before(), physicalSnapshot.serializeAsBytes())) {
+                throw new IOException("Registry owner snapshot changed during preparation");
+            }
+            return new PersistedRegistryReplacement(pack, images.before(), images.after());
+        } catch (IOException | InvalidConfigurationException failure) {
+            throw new IllegalStateException("Cannot prepare whole Dank registry replacement", failure);
+        }
+    }
+
+    private static void requireRegistryItems(FileConfiguration expected, FileConfiguration actual,
+            String changedKey) throws IOException {
+        if (!expected.getKeys(false).equals(actual.getKeys(false))) {
+            throw new IOException("Dank registry record keys changed");
+        }
+        for (String key : expected.getKeys(false)) {
+            if (key.equals(changedKey)) continue;
+            ItemStack left = expected.getItemStack(key + ".item");
+            ItemStack right = actual.getItemStack(key + ".item");
+            if (left == null || right == null) {
+                if (left != right) throw new IOException("Dank registry item presence changed: " + key);
+            } else if (!Arrays.equals(left.serializeAsBytes(), right.serializeAsBytes())) {
+                throw new IOException("Dank registry native item changed: " + key);
+            }
+        }
+    }
+
+    public record PersistedRegistryReplacement(
+            PortablePackNumericPreparation.Prepared pack, byte[] registryBefore, byte[] registryAfter) {
+        public PersistedRegistryReplacement {
+            registryBefore = registryBefore.clone();
+            registryAfter = registryAfter.clone();
+        }
+        @Override public byte[] registryBefore() { return registryBefore.clone(); }
+        @Override public byte[] registryAfter() { return registryAfter.clone(); }
+    }
+
     public void deletePack(long id) {
         dankPacks.set(String.valueOf(id), null);
     }

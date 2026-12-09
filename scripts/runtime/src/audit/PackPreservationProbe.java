@@ -389,9 +389,70 @@ public final class PackPreservationProbe extends JavaPlugin {
                         check(Arrays.equals(diskBefore, (byte[]) diskType.getMethod("registryBefore").invoke(diskResult))
                             && Arrays.equals(diskBefore, Files.readAllBytes(registryFile)),
                             "persisted preparation returns defensive evidence and does not write");
+                        Method replacement = ConfigManager.class.getMethod("preparePersistedRegistryReplacement",
+                            ItemStack.class, String.class, long.class, planType);
+                        Object replacementResult = invokeOn(replacement, registry, nativeBag, owner, testId, plan);
+                        Class<?> replacementType = replacementResult.getClass();
+                        byte[] replacementBefore = (byte[]) replacementType.getMethod("registryBefore").invoke(replacementResult);
+                        byte[] replacementAfter = (byte[]) replacementType.getMethod("registryAfter").invoke(replacementResult);
+                        YamlConfiguration originalDocument = new YamlConfiguration();
+                        originalDocument.loadFromString(new String(diskBefore, java.nio.charset.StandardCharsets.UTF_8));
+                        YamlConfiguration preparedDocument = new YamlConfiguration();
+                        preparedDocument.loadFromString(new String(replacementAfter, java.nio.charset.StandardCharsets.UTF_8));
+                        String record = Long.toString(testId);
+                        check(Arrays.equals(diskBefore, replacementBefore)
+                            && originalDocument.getKeys(false).equals(preparedDocument.getKeys(false))
+                            && Arrays.equals(after, preparedDocument.getItemStack(record + ".item").serializeAsBytes())
+                            && Objects.equals(originalDocument.getString(record + ".last_user"),
+                                preparedDocument.getString(record + ".last_user")),
+                            "whole registry replacement has exact new physical mirror and same keys/owner");
+                        for (String entry : originalDocument.getKeys(false)) {
+                            if (entry.equals(record)) continue;
+                            ItemStack oldEntry = originalDocument.getItemStack(entry + ".item");
+                            ItemStack newEntry = preparedDocument.getItemStack(entry + ".item");
+                            check(oldEntry == null ? newEntry == null : newEntry != null
+                                && Arrays.equals(oldEntry.serializeAsBytes(), newEntry.serializeAsBytes()),
+                                "unselected registry item exact " + entry);
+                        }
+                        replacementAfter[0] ^= 1;
+                        check(Arrays.equals(diskBefore, Files.readAllBytes(registryFile))
+                            && Arrays.equals(before, nativeBag.serializeAsBytes())
+                            && registry.getAllPacks().stream().anyMatch(item -> Arrays.equals(before, item.serializeAsBytes()))
+                            && !Arrays.equals(replacementAfter,
+                                (byte[]) replacementType.getMethod("registryAfter").invoke(replacementResult)),
+                            "whole registry replacement is detached and defensive");
+                        ItemStack unrelated = originalDocument.getItemStack(Long.MAX_VALUE + ".item");
+                        check(unrelated != null, "unrelated persisted pack fixture exists");
+                        registry.deletePack(Long.MAX_VALUE);
+                        try {
+                            expectRuntime(() -> invokeOn(replacement, registry, nativeBag, owner, testId, plan));
+                            check(Arrays.equals(diskBefore, Files.readAllBytes(registryFile))
+                                && registry.checkDankDeletion(Long.MAX_VALUE),
+                                "unrelated unsaved deletion defers rather than overwrites disk or memory");
+                        } finally {
+                            registry.saveDankPack(unrelated);
+                            registry.saveAll();
+                        }
+                        byte[] canonical = Files.readAllBytes(registryFile);
+                        try {
+                            Files.writeString(registryFile, "\n# retained external comment\n",
+                                java.nio.file.StandardOpenOption.APPEND);
+                            byte[] external = Files.readAllBytes(registryFile);
+                            // Noncanonical original may be retained for inspection, but
+                            // is not eligible for a whole-file replacement proof.
+                            expectRuntime(() -> invokeOn(replacement, registry, nativeBag, owner, testId, plan));
+                            check(Arrays.equals(external, Files.readAllBytes(registryFile)),
+                                "external document change never overwritten by preparation");
+                        } finally {
+                            Files.write(registryFile, canonical);
+                        }
                         registry.saveDankPack(candidate);
                         registry.saveAll();
                         byte[] otherEpoch = Files.readAllBytes(registryFile);
+                        Object noOpImage = invokeOn(replacement, registry, candidate, owner, testId, repeatPlan);
+                        check(Arrays.equals(otherEpoch, (byte[]) replacementType.getMethod("registryBefore").invoke(noOpImage))
+                            && Arrays.equals(otherEpoch, (byte[]) replacementType.getMethod("registryAfter").invoke(noOpImage)),
+                            "already refreshed physical and registry pair has identical before/after documents");
                         registry.saveDankPack(nativeBag);
                         expectRuntime(() -> invokeOn(persisted, registry, nativeBag, owner, testId, plan));
                         check(Arrays.equals(otherEpoch, Files.readAllBytes(registryFile))
