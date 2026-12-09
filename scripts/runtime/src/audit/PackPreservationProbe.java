@@ -364,8 +364,40 @@ public final class PackPreservationProbe extends JavaPlugin {
                     // The record is disposable test data, not an existing player's pack.
                     check(registry.checkDankDeletion(testId), "paired fixture registry initially absent");
                     expectRuntime(() -> invokeOn(paired, registry, nativeBag, owner, testId, plan));
+                    Method persisted = ConfigManager.class.getMethod("preparePersistedRegisteredNumeric",
+                        ItemStack.class, String.class, long.class, planType);
+                    Path registryFile = Path.of("plugins/DankTech2/dank_packs.yml");
+                    // Only the disposable native fixture is saved, never a production registry.
+                    registry.saveAll();
                     try {
                         registry.saveDankPack(nativeBag);
+                        byte[] absentOnDisk = Files.readAllBytes(registryFile);
+                        expectRuntime(() -> invokeOn(persisted, registry, nativeBag, owner, testId, plan));
+                        check(Arrays.equals(absentOnDisk, Files.readAllBytes(registryFile)),
+                            "unsaved registry record defers without forcing a save");
+                        registry.saveAll();
+                        byte[] diskBefore = Files.readAllBytes(registryFile);
+                        Object diskResult = invokeOn(persisted, registry, nativeBag, owner, testId, plan);
+                        Class<?> diskType = diskResult.getClass();
+                        byte[] retained = (byte[]) diskType.getMethod("registryBefore").invoke(diskResult);
+                        Object diskPack = diskType.getMethod("pack").invoke(diskResult);
+                        check(Arrays.equals(diskBefore, retained)
+                            && Arrays.equals(before, (byte[]) resultType.getMethod("before").invoke(diskPack))
+                            && Arrays.equals(after, (byte[]) resultType.getMethod("after").invoke(diskPack)),
+                            "physical, in-memory and persisted registry agree with exact retained before-image");
+                        retained[0] ^= 1;
+                        check(Arrays.equals(diskBefore, (byte[]) diskType.getMethod("registryBefore").invoke(diskResult))
+                            && Arrays.equals(diskBefore, Files.readAllBytes(registryFile)),
+                            "persisted preparation returns defensive evidence and does not write");
+                        registry.saveDankPack(candidate);
+                        registry.saveAll();
+                        byte[] otherEpoch = Files.readAllBytes(registryFile);
+                        registry.saveDankPack(nativeBag);
+                        expectRuntime(() -> invokeOn(persisted, registry, nativeBag, owner, testId, plan));
+                        check(Arrays.equals(otherEpoch, Files.readAllBytes(registryFile))
+                            && Arrays.equals(before, nativeBag.serializeAsBytes()),
+                            "different persisted epoch refuses without changing physical or disk record");
+                        registry.saveAll();
                         Object pairedResult = invokeOn(paired, registry, nativeBag, owner, testId, plan);
                         check(Arrays.equals(before, (byte[]) resultType.getMethod("before").invoke(pairedResult))
                             && (long) resultType.getMethod("reserve").invoke(pairedResult) == (long) Integer.MAX_VALUE + 37

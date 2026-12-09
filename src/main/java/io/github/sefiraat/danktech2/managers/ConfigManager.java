@@ -143,12 +143,56 @@ public class ConfigManager {
     }
 
     private boolean matchesRegistryMirror(String key, String expectedUser, byte[] before) {
-        if (!dankPacks.isConfigurationSection(key) || !dankPacks.isString(key + ".last_user")
-                || !expectedUser.equals(dankPacks.getString(key + ".last_user"))) {
+        return matchesRegistryMirror(dankPacks, key, expectedUser, before);
+    }
+
+    private static boolean matchesRegistryMirror(FileConfiguration registry, String key, String expectedUser, byte[] before) {
+        if (!registry.isConfigurationSection(key) || !registry.isString(key + ".last_user")
+                || !expectedUser.equals(registry.getString(key + ".last_user"))) {
             return false;
         }
-        ItemStack mirror = dankPacks.getItemStack(key + ".item");
+        ItemStack mirror = registry.getItemStack(key + ".item");
         return mirror != null && Arrays.equals(before, mirror.serializeAsBytes());
+    }
+
+    /**
+     * Detached disk + memory + physical evidence, not a maintenance lease or a
+     * publication authorization. A dirty/stale registry or unqualified file
+     * defers; this method never forces an ordinary save to manufacture agreement.
+     */
+    public PersistedNumericPreparation preparePersistedRegisteredNumeric(
+            ItemStack physicalSnapshot, String packId, long expectedId, PackNumericPlan plan) {
+        if (!Bukkit.isPrimaryThread() || instance != this) {
+            throw new IllegalStateException("Unqualified persisted registry preparation");
+        }
+        var file = DankTech2.getInstance().getDataFolder().toPath().resolve("dank_packs.yml");
+        try {
+            RegistryBeforeImage disk = RegistryBeforeImage.capture(file);
+            FileConfiguration persisted = PackRegistryFile.loadContents(disk.contents());
+            var prepared = prepareRegisteredNumeric(physicalSnapshot, packId, expectedId, plan);
+            DankPackInstance value = DataTypeMethods.getCustom(physicalSnapshot.getItemMeta(),
+                    Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+            String key = Long.toString(expectedId);
+            byte[] before = prepared.before();
+            if (value == null || value.getId() != expectedId || value.getLastUser() == null
+                    || !matchesRegistryMirror(persisted, key, value.getLastUser(), before)
+                    || !disk.stillMatches(file) || instance != this
+                    || !Arrays.equals(before, physicalSnapshot.serializeAsBytes())
+                    || !matchesRegistryMirror(key, value.getLastUser(), before)) {
+                throw new IllegalStateException("Persisted Dank registry differs from current owner snapshot");
+            }
+            return new PersistedNumericPreparation(prepared, disk.bytes());
+        } catch (IOException | InvalidConfigurationException failure) {
+            throw new IllegalStateException("Cannot qualify persisted Dank registry", failure);
+        }
+    }
+
+    public record PersistedNumericPreparation(
+            PortablePackNumericPreparation.Prepared pack, byte[] registryBefore) {
+        public PersistedNumericPreparation {
+            registryBefore = registryBefore.clone();
+        }
+        @Override public byte[] registryBefore() { return registryBefore.clone(); }
     }
 
     public void deletePack(long id) {
