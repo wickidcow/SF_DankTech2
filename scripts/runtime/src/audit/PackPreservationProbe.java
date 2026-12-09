@@ -109,11 +109,13 @@ public final class PackPreservationProbe extends JavaPlugin {
         check(Bukkit.getPluginManager().isPluginEnabled("Slimefun"), "published Slimefun remains enabled for refusal test");
         Plugin plugin = Bukkit.getPluginManager().getPlugin("DankTech2");
         check(plugin != null && !plugin.isEnabled(), "unreadable existing registry leaves DankTech2 disabled");
-        // Disabled plugins no longer export dependency classes to this helper. Inspect the
-        // already-loaded class through that plugin's own classloader without re-enabling it.
+        // Paper closes a disabled plugin's JAR. Reflecting on methods resolves
+        // every signature, including numeric preparation types never loaded on
+        // refusal. Inspect only the already-loaded singleton field instead.
         Class<?> configClass = Class.forName("io.github.sefiraat.danktech2.managers.ConfigManager", false,
             plugin.getClass().getClassLoader());
-        check(configClass.getMethod("getInstance").invoke(null) == null,
+        var singleton = configClass.getDeclaredField("instance");
+        check(singleton.trySetAccessible() && singleton.get(null) == null,
             "unreadable registry never initializes ConfigManager singleton");
         check(HandlerList.getRegisteredListeners(plugin).isEmpty(), "disabled addon has no registered event listeners");
         check(Bukkit.getScheduler().getPendingTasks().stream().noneMatch(task -> task.getOwner() == plugin),
