@@ -51,12 +51,14 @@ public final class PortablePackNumericPreparation {
         byte[] originalArray = PackNumericPlan.checkedBytes(original.get(itemsKey, PersistentDataType.BYTE_ARRAY));
         ItemStack[] previous = Objects.requireNonNull(original.get(itemsKey, DataType.ITEM_STACK_ARRAY));
         ItemStack[] wanted = previous.clone();
+        boolean[] planned = new boolean[previous.length];
         int changed = 0;
         for (PackNumericPlan.Edit edit : plan.edits()) {
             if (edit.index() >= wanted.length || previous[edit.index()] == null
                     || previous[edit.index()].isEmpty()) throw refusal("Missing planned template");
             ItemStack replacement = change(previous[edit.index()], edit);
             wanted[edit.index()] = replacement;
+            planned[edit.index()] = true;
             if (!Arrays.equals(replacement.serializeAsBytes(), edit.source())) changed++;
         }
         if (changed == 0) {
@@ -64,6 +66,10 @@ public final class PortablePackNumericPreparation {
             return new Prepared(before, before, expectedId, snapshot.totalReserve(), 0);
         }
 
+        byte[][] wantedBytes = new byte[wanted.length][];
+        for (int i = 0; i < wanted.length; i++) {
+            if (wanted[i] != null) wantedBytes[i] = PackNumericPlan.checkedBytes(wanted[i].serializeAsBytes());
+        }
         // Copy the actual raw nested PDC, preserving unknown fields and all typed ledger keys.
         PersistentDataContainer updated = original.getAdapterContext().newPersistentDataContainer();
         original.copyTo(updated, true);
@@ -89,9 +95,28 @@ public final class PortablePackNumericPreparation {
         ItemStack[] actual = inverse.get(itemsKey, DataType.ITEM_STACK_ARRAY);
         if (actual == null || actual.length != wanted.length) throw refusal("Pack slot shape changed");
         for (int i = 0; i < wanted.length; i++) {
-            if (wanted[i] == null || actual[i] == null) {
-                if (wanted[i] != actual[i]) throw refusal("Pack null slot changed");
-            } else requireBytes(wanted[i].serializeAsBytes(), actual[i].serializeAsBytes());
+            if (wantedBytes[i] == null || actual[i] == null || wanted[i] == null) {
+                if (wantedBytes[i] != null || actual[i] != null || wanted[i] != null) {
+                    throw refusal("Pack null slot changed");
+                }
+                continue;
+            }
+            // Encoding must not mutate the intended item itself.
+            requireBytes(wantedBytes[i], wanted[i].serializeAsBytes());
+            byte[] actualBytes = actual[i].serializeAsBytes();
+            if (Arrays.equals(wantedBytes[i], actualBytes)) continue;
+            // Real Paper 26.3 evidence shows the historical object-array codec
+            // can reorder the root components compound of an UNSELECTED item.
+            // Selected edits still require exact native bytes; for unchanged
+            // slots prove every typed component entry and root byte unchanged,
+            // as well as native Bukkit/PDC equality. Never use this as a matcher.
+            if (planned[i] || !wanted[i].equals(actual[i])
+                    || !Objects.equals(wanted[i].getItemMeta(), actual[i].getItemMeta())
+                    || !wanted[i].getItemMeta().getPersistentDataContainer().equals(
+                        actual[i].getItemMeta().getPersistentDataContainer())
+                    || !NativeComponentOrderProof.onlyComponentOrderDiffers(wantedBytes[i], actualBytes)) {
+                throw refusal("Exact native byte proof failed at pack slot " + i);
+            }
         }
 
         // Restore the exact original primitive byte array, not a re-encoded historical array.
