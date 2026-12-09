@@ -450,8 +450,8 @@ public final class PackPreservationProbe extends JavaPlugin {
                         try {
                             decode.invoke(null, (Object) damagedReceipt);
                             throw new AssertionError("Corrupt receipt admitted");
-                        } catch (InvocationTargetException expected) {
-                            check(expected.getCause() instanceof java.io.IOException,
+                        } catch (InvocationTargetException corruptReceiptFailure) {
+                            check(corruptReceiptFailure.getCause() instanceof java.io.IOException,
                                 "native receipt refuses corrupted bytes");
                         }
                         check(Arrays.equals(before, nativeBag.serializeAsBytes())

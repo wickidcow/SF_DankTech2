@@ -69,6 +69,8 @@ classpath = ":".join(str(p) for p in [server / "plugins/DankTech2.jar", server /
 compile_result = subprocess.run([str(args.java_home / "bin/javac"), "--release", "25", "-cp", classpath,
     "-d", str(classes), str(source)], text=True, capture_output=True)
 (args.output / "probe-compile.log").write_text(compile_result.stdout + compile_result.stderr)
+if compile_result.returncode != 0:
+    print(compile_result.stdout + compile_result.stderr, flush=True)
 compile_result.check_returncode()
 (classes / "plugin.yml").write_text("name: PackPreservationProbe\nversion: '1.0'\nmain: audit.PackPreservationProbe\n"
     "api-version: '1.21'\ndepend: [Slimefun]\nsoftdepend: [DankTech2]\n")
