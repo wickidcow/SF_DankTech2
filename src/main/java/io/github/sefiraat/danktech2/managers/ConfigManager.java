@@ -269,6 +269,22 @@ public class ConfigManager {
         }
     }
 
+    /**
+     * Produces detached receipt bytes from the actual verified paired preparation.
+     * The supplied locator and digest identify the intended operation only; this
+     * does not prove custody, authorize publication, or persist any receipt.
+     * No-op plans do not create migration receipts.
+     */
+    PackMigrationReceipt prepareMigrationReceipt(ItemStack physicalSnapshot, String packId,
+            long expectedId, PackNumericPlan plan, java.util.UUID operation,
+            java.util.UUID player, int slot, byte[] mappingDigest) {
+        var replacement = preparePersistedRegistryReplacement(physicalSnapshot, packId, expectedId, plan);
+        var pack = replacement.pack();
+        return new PackMigrationReceipt(operation, player, slot, pack.id(), mappingDigest,
+                pack.reserve(), pack.changedSlots(), pack.before(), pack.after(),
+                replacement.registryBefore(), replacement.registryAfter());
+    }
+
     private static void requireRegistryItems(FileConfiguration expected, FileConfiguration actual,
             String changedKey) throws IOException {
         if (!expected.getKeys(false).equals(actual.getKeys(false))) {

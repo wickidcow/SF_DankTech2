@@ -414,6 +414,49 @@ public final class PackPreservationProbe extends JavaPlugin {
                                 && Arrays.equals(oldEntry.serializeAsBytes(), newEntry.serializeAsBytes()),
                                 "unselected registry item exact " + entry);
                         }
+                        // Exercise the actual detached receipt path with real native
+                        // pack and registry bytes; this is not a custody or write test.
+                        Method receiptMethod = ConfigManager.class.getDeclaredMethod("prepareMigrationReceipt",
+                            ItemStack.class, String.class, long.class, planType, java.util.UUID.class,
+                            java.util.UUID.class, int.class, byte[].class);
+                        receiptMethod.setAccessible(true);
+                        java.util.UUID operation = new java.util.UUID(1, 2);
+                        java.util.UUID locator = new java.util.UUID(3, 4);
+                        byte[] mappingDigest = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest("disposable probe mapping".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        Object receipt = invokeOn(receiptMethod, registry, nativeBag, owner, testId, plan,
+                            operation, locator, 40, mappingDigest);
+                        Class<?> receiptType = receipt.getClass();
+                        Method encode = receiptType.getDeclaredMethod("encode");
+                        Method decode = receiptType.getDeclaredMethod("decode", byte[].class);
+                        Method classify = receiptType.getDeclaredMethod("classify", byte[].class, byte[].class, byte[].class);
+                        Method matches = receiptType.getDeclaredMethod("matches", java.util.UUID.class,
+                            java.util.UUID.class, int.class, long.class, byte[].class);
+                        for (Method m : List.of(encode, decode, classify, matches)) m.setAccessible(true);
+                        byte[] encodedReceipt = (byte[]) encode.invoke(receipt);
+                        Object decodedReceipt = decode.invoke(null, (Object) encodedReceipt);
+                        check(Arrays.equals(encodedReceipt, (byte[]) encode.invoke(decodedReceipt))
+                            && Boolean.TRUE.equals(matches.invoke(decodedReceipt, operation, locator, 40, testId, mappingDigest)),
+                            "native paired receipt exact encode/decode and intended locator");
+                        check("ALL_BEFORE".equals(classify.invoke(decodedReceipt, before, replacementBefore, replacementBefore).toString())
+                            && "ALL_AFTER".equals(classify.invoke(decodedReceipt, after, replacementAfter, replacementAfter).toString()),
+                            "native receipt classifies exact complete before and after images");
+                        check("PACK_AFTER_ONLY".equals(classify.invoke(decodedReceipt, after, replacementBefore, replacementBefore).toString())
+                            && "REGISTRY_AFTER_ONLY".equals(classify.invoke(decodedReceipt, before, replacementAfter, replacementAfter).toString())
+                            && "CONFLICT".equals(classify.invoke(decodedReceipt, before, replacementBefore, replacementAfter).toString()),
+                            "native receipt distinguishes mixed states and memory/disk conflict without replay");
+                        byte[] damagedReceipt = encodedReceipt.clone();
+                        damagedReceipt[damagedReceipt.length - 1] ^= 1;
+                        try {
+                            decode.invoke(null, (Object) damagedReceipt);
+                            throw new AssertionError("Corrupt receipt admitted");
+                        } catch (InvocationTargetException expected) {
+                            check(expected.getCause() instanceof java.io.IOException,
+                                "native receipt refuses corrupted bytes");
+                        }
+                        check(Arrays.equals(before, nativeBag.serializeAsBytes())
+                            && Arrays.equals(diskBefore, Files.readAllBytes(registryFile)),
+                            "native receipt preparation leaves actual pack and registry untouched");
                         replacementAfter[0] ^= 1;
                         check(Arrays.equals(diskBefore, Files.readAllBytes(registryFile))
                             && Arrays.equals(before, nativeBag.serializeAsBytes())
