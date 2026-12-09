@@ -146,6 +146,7 @@ jobs:
             ${{ runner.temp }}/dank-numeric/proof/server/native-*.log
             ${{ runner.temp }}/dank-numeric/proof/server/probe-result-*.txt
             ${{ runner.temp }}/dank-numeric/proof/server/probe-numeric-*.bin
+            ${{ runner.temp }}/dank-numeric/proof/server/probe-numeric-codec-*.txt
           if-no-files-found: warn
       - name: Publish raw JAR release asset
         if: >-
