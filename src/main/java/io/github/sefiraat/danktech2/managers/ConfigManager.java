@@ -484,9 +484,14 @@ public class ConfigManager {
             if (item.isEmpty()) throw new IOException("Noncanonical empty machine slot");
             byte[] bytes = item.serializeAsBytes();
             total += bytes.length;
-            if (bytes.length == 0 || bytes.length > 1024 * 1024 || total > 16L * 1024 * 1024
-                    || !Arrays.equals(bytes, ItemStack.deserializeBytes(bytes).serializeAsBytes())) {
-                throw new IOException("Unqualified machine item image");
+            if (bytes.length == 0 || bytes.length > 1024 * 1024 || total > 16L * 1024 * 1024) {
+                throw new IOException("Unqualified machine item image size at slot " + i
+                        + " (item=" + bytes.length + ", cumulative=" + total + ")");
+            }
+            byte[] readback = ItemStack.deserializeBytes(bytes).serializeAsBytes();
+            if (!Arrays.equals(bytes, readback)) {
+                throw new IOException("Unqualified machine item image round trip at slot " + i
+                        + " (before=" + bytes.length + ", readback=" + readback.length + ")");
             }
             image[i] = bytes;
         }

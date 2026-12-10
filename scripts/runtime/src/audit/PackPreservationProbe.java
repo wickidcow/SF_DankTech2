@@ -1263,13 +1263,99 @@ public final class PackPreservationProbe extends JavaPlugin {
         prepareReceipt.setAccessible(true);
         java.util.UUID operation = java.util.UUID.randomUUID();
         java.util.UUID world = Bukkit.getWorlds().get(0).getUID();
-        Object receipt = invokeOn(prepareReceipt, registry, menu, operation, world,
-                17, 100, 25, data.getId(), 0, out, remainder);
+        Object receipt;
+        try {
+            receipt = invokeOn(prepareReceipt, registry, menu, operation, world,
+                    17, 100, 25, data.getId(), 0, out, remainder);
+        } catch (Throwable failure) {
+            // Preserve the exact synthetic fixture inputs and their native round trips.
+            // A refusal remains a failed positive test; do not normalize or retry the input.
+            try {
+                for (int i = 0; i < menu.length; i++) {
+                    if (menu[i] != null) retainMachineImage("slot-" + i, menu[i]);
+                }
+                retainMachineImage("source-pack", pack);
+                retainMachineImage("output", out);
+                retainMachineImage("remainder", remainder);
+                Files.write(Path.of("probe-numeric-machine-registry-before.bin"), before);
+                Files.write(Path.of("probe-numeric-machine-registry-at-failure.bin"), Files.readAllBytes(disk));
+            } catch (Exception diagnosticFailure) {
+                failure.addSuppressed(diagnosticFailure);
+            }
+            throw failure;
+        }
         Method menuAfter = receipt.getClass().getDeclaredMethod("menuAfter");
         Method registryAfter = receipt.getClass().getDeclaredMethod("registryAfter");
         menuAfter.setAccessible(true);
         registryAfter.setAccessible(true);
-        byte[][] after = (byte[][]) menuAfter.invoke(receipt);
+        // Retain and independently decode the complete native DKT1 document, not
+        // just the detached slot array. Check the exact owner binding and states.
+        Method encode = receipt.getClass().getDeclaredMethod("encode");
+        Method decode = receipt.getClass().getDeclaredMethod("decode", byte[].class);
+        Method digest = receipt.getClass().getDeclaredMethod("digest");
+        Method menuBefore = receipt.getClass().getDeclaredMethod("menuBefore");
+        Method registryBefore = receipt.getClass().getDeclaredMethod("registryBefore");
+        for (Method method : List.of(encode, decode, digest, menuBefore, registryBefore)) {
+            method.setAccessible(true);
+        }
+        byte[] document = (byte[]) encode.invoke(receipt);
+        Files.write(Path.of("probe-numeric-machine-dkt1.bin"), document);
+        Object decoded = invoke(decode, (Object) document);
+        check(Arrays.equals(document, (byte[]) encode.invoke(decoded))
+                && Arrays.equals((byte[]) digest.invoke(receipt), (byte[]) digest.invoke(decoded))
+                && Arrays.deepEquals((byte[][]) menuBefore.invoke(receipt), (byte[][]) menuBefore.invoke(decoded))
+                && Arrays.deepEquals((byte[][]) menuAfter.invoke(receipt), (byte[][]) menuAfter.invoke(decoded))
+                && Arrays.equals(before, (byte[]) registryBefore.invoke(decoded))
+                && Arrays.equals((byte[]) registryAfter.invoke(receipt), (byte[]) registryAfter.invoke(decoded)),
+                "machine receipt native binary decode and reencode exact");
+        Method requireBinding = receipt.getClass().getDeclaredMethod("requireBinding",
+                Class.forName(receipt.getClass().getName() + "$Identity", true, receipt.getClass().getClassLoader()),
+                byte[].class);
+        requireBinding.setAccessible(true);
+        var identityConstructor = requireBinding.getParameterTypes()[0].getDeclaredConstructor(
+                java.util.UUID.class, java.util.UUID.class, int.class, int.class, int.class,
+                long.class, int.class, int.class);
+        identityConstructor.setAccessible(true);
+        Object identity = identityConstructor.newInstance(operation, world, 17, 100, 25,
+                data.getId(), 0, out.getAmount());
+        invokeOn(requireBinding, decoded, identity, (byte[]) digest.invoke(receipt));
+        Object foreign = identityConstructor.newInstance(operation, world, 18, 100, 25,
+                data.getId(), 0, out.getAmount());
+        try {
+            invokeOn(requireBinding, decoded, foreign, (byte[]) digest.invoke(receipt));
+            throw new AssertionError("Foreign machine receipt binding was accepted");
+        } catch (java.io.IOException expected) {
+            check(true, "machine receipt foreign coordinate binding rejected");
+        }
+        Method classify = receipt.getClass().getDeclaredMethod("classify", byte[][].class,
+                byte[].class, byte[].class);
+        classify.setAccessible(true);
+        byte[] registryNew = (byte[]) registryAfter.invoke(decoded);
+        byte[][] oldMenu = (byte[][]) menuBefore.invoke(decoded);
+        byte[][] newMenu = (byte[][]) menuAfter.invoke(decoded);
+        Object state = invokeOn(classify, decoded, oldMenu, before, before);
+        Method allBefore = state.getClass().getDeclaredMethod("allBefore");
+        Method allAfter = state.getClass().getDeclaredMethod("allAfter");
+        Method conflict = state.getClass().getDeclaredMethod("conflict");
+        for (Method method : List.of(allBefore, allAfter, conflict)) method.setAccessible(true);
+        check((boolean) allBefore.invoke(state)
+                && (boolean) allAfter.invoke(invokeOn(classify, decoded, newMenu, registryNew, registryNew)),
+                "machine receipt native before and after classification exact");
+        Object mixed = invokeOn(classify, decoded, newMenu, before, registryNew);
+        check(!(boolean) allBefore.invoke(mixed) && !(boolean) allAfter.invoke(mixed)
+                && !(boolean) conflict.invoke(mixed), "machine receipt native mixed state remains partial");
+        newMenu[0] = new ItemStack(Material.DIRT).serializeAsBytes();
+        check((boolean) conflict.invoke(invokeOn(classify, decoded, newMenu, registryNew, registryNew)),
+                "machine receipt native foreign slot conflict detected");
+        byte[] corrupt = document.clone();
+        corrupt[corrupt.length - 1] ^= 1;
+        try {
+            invoke(decode, (Object) corrupt);
+            throw new AssertionError("Corrupt machine receipt was accepted");
+        } catch (java.io.IOException expected) {
+            check(true, "machine receipt corrupt digest rejected");
+        }
+        byte[][] after = (byte[][]) menuAfter.invoke(decoded);
         ItemStack changed = ItemStack.deserializeBytes(after[10]);
         DankPackInstance actual = DataTypeMethods.getCustom(changed.getItemMeta(),
                 Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
@@ -1299,11 +1385,25 @@ public final class PackPreservationProbe extends JavaPlugin {
             catch (java.io.IOException refusal) { throw new IllegalStateException(refusal); }
         });
         menu[16] = null;
-        expectRuntime(() -> invokeOn(prepareReceipt, registry, menu, operation, world,
-                17, 100, 25, data.getId(), 0, new ItemStack(Material.DIRT, 3), remainder));
+        try {
+            invokeOn(prepareReceipt, registry, menu, operation, world,
+                    17, 100, 25, data.getId(), 0, new ItemStack(Material.DIRT, 3), remainder);
+            throw new AssertionError("Mismatched machine offer was accepted");
+        } catch (java.io.IOException | IllegalArgumentException expected) {
+            check(true, "machine receipt mismatched offer refused");
+        }
         check(original.equals(nativeImages(menu)) && Arrays.equals(before, Files.readAllBytes(disk))
                 && memory.equals(nativeImages(registry.getAllPacks().toArray(ItemStack[]::new))),
                 "machine receipt preparation and refused offers leave all live evidence exact");
+    }
+
+    private void retainMachineImage(String label, ItemStack item) throws java.io.IOException {
+        byte[] bytes = item.serializeAsBytes();
+        Files.write(Path.of("probe-numeric-machine-" + label + "-original.bin"), bytes);
+        byte[] readback = ItemStack.deserializeBytes(bytes).serializeAsBytes();
+        Files.write(Path.of("probe-numeric-machine-" + label + "-roundtrip.bin"), readback);
+        evidence.add("DIAGNOSTIC machine " + label + " exact=" + Arrays.equals(bytes, readback)
+                + " bytes=" + bytes.length + "/" + readback.length);
     }
 
     /** Actual native bytes and historical codec; no claim of live unloader custody. */
