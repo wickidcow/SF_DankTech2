@@ -110,7 +110,12 @@ public class PackListener implements Listener {
     }
 
     private void incrementSlot(ItemStack heldItem, DankPackInstance dankPackInstance, Player player) {
-        int slot = DataTypeMethods.incrementSelectedSlot(heldItem);
+        int slot = ConfigManager.getInstance().advanceSelectedSlot(player, heldItem);
+        if (slot < 0) {
+            player.sendActionBar(LEGACY.deserialize(ThemeType.WARNING.getColor()
+                + "Dank Pack selection deferred: physical pack or recovery mirror is not current."));
+            return;
+        }
         ItemStack itemStack = dankPackInstance.getItem(slot);
         String name = itemStack == null ? "Nothing" : ThemeType.toTitleCase(itemStack.getType().toString());
         player.sendActionBar(LEGACY.deserialize(MessageFormat.format(

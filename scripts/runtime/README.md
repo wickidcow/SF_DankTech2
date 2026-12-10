@@ -60,3 +60,5 @@ environment. The unreadable-item phase intentionally produces an addon startup
 error; its success condition is safe refusal, not an error-free log. A passing
 probe is evidence for these paths on the exact supplied runtime, not a blanket
 compatibility or crash-consistency guarantee.
+
+With `--numeric-preparation` on the v84 candidate, the same native probe exercises detached Dank/Trash child-model preparation using a real registered Slimefun item and rich metadata, full long IDs, large reserve, preserved raw outer fields, stale plan refusal, idempotence and an exact-byte disposable chest restart. The synthetic target float tests the codec only; production must receive a core-approved model. The probe intentionally does not register the detached fixture, edit a physical/registry pair, or prove live owner admission. It is not proof of production migration, offline bags or actual connected-player transfers.

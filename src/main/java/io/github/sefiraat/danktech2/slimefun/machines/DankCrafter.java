@@ -93,6 +93,12 @@ public class DankCrafter extends SlimefunItem {
             public void newInstance(@NotNull BlockMenu menu, @NotNull Block b) {
                 menu.addMenuClickHandler(CRAFT_SLOT, (player, slot, item, action) -> {
 
+                    final ConfigManager registry = ConfigManager.getInstance();
+                    // A pending migration may contain the only authoritative before-image.
+                    // Do not touch machine stock or recovery records until reconciliation.
+                    if (registry == null || !registry.isCurrentMenuGeneration(registry.captureMenuGeneration())) {
+                        return false;
+                    }
                     ItemStack itemInOutput = menu.getItemInSlot(OUTPUT_SLOT);
 
                     // Quick escape, we only allow crafting if the output is empty
@@ -132,7 +138,7 @@ public class DankCrafter extends SlimefunItem {
                     if (slimefunItem instanceof DankPack) {
                         final DankPack dankPack = (DankPack) slimefunItem;
                         if (!DankPackUpgrade.copyInstance(coreItemMeta, craftedItemMeta, dankPack.getTier(),
-                            ConfigManager.getInstance()::checkDankDeletion)) {
+                            registry::checkDankDeletion)) {
                             player.sendMessage(ThemeType.ERROR.getColor()
                                 + "This Dank Pack has been replaced or deleted and cannot be upgraded.");
                             return false;
@@ -143,7 +149,7 @@ public class DankCrafter extends SlimefunItem {
                     }
 
                     crafted.setItemMeta(craftedItemMeta);
-                    ConfigManager.getInstance().saveDankPack(crafted);
+                    registry.saveDankPack(crafted);
                     menu.pushItem(crafted, OUTPUT_SLOT);
 
                     // Consume items

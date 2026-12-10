@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
+from fixture_world import flat_world_properties, require_clean_world_log
 
 
 def digest(path):
@@ -27,11 +28,15 @@ parser.add_argument("--cached-server", required=True, type=Path)
 parser.add_argument("--java-home", required=True, type=Path)
 parser.add_argument("--output", required=True, type=Path)
 parser.add_argument("--gui-guards", action="store_true")
+parser.add_argument("--numeric-preparation", action="store_true")
 parser.add_argument("--legacy-alias-restart", action="store_true")
 parser.add_argument("--unreadable-item-restart", action="store_true")
+parser.add_argument("--pending-migration-restart", action="store_true")
 args = parser.parse_args()
 if args.output.exists():
     raise SystemExit("Refusing to reuse an existing output directory; choose a fresh disposable path")
+# Do not inherit a failed generator or ownership epoch from the cached fixture.
+require_clean_world_log(args.cached_server / "bootstrap.log")
 source = Path(__file__).parent / "src/audit/PackPreservationProbe.java"
 args.output.mkdir(parents=True)
 server = args.output / "server"
@@ -56,7 +61,8 @@ else:
 (server / "eula.txt").write_text("eula=true\n")
 (server / "server.properties").write_text(
     "server-ip=127.0.0.1\nserver-port=0\nlevel-name=world\nonline-mode=false\n"
-    "enforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n"
+    + flat_world_properties()
+    + "enforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n"
     "spawn-protection=0\nwhite-list=true\nmax-players=1\nmax-tick-time=60000\n"
     "pause-when-empty-seconds=-1\n"
 )
@@ -68,6 +74,8 @@ classpath = ":".join(str(p) for p in [server / "plugins/DankTech2.jar", server /
 compile_result = subprocess.run([str(args.java_home / "bin/javac"), "--release", "25", "-cp", classpath,
     "-d", str(classes), str(source)], text=True, capture_output=True)
 (args.output / "probe-compile.log").write_text(compile_result.stdout + compile_result.stderr)
+if compile_result.returncode != 0:
+    print(compile_result.stdout + compile_result.stderr, flush=True)
 compile_result.check_returncode()
 (classes / "plugin.yml").write_text("name: PackPreservationProbe\nversion: '1.0'\nmain: audit.PackPreservationProbe\n"
     "api-version: '1.21'\ndepend: [Slimefun]\nsoftdepend: [DankTech2]\n")
@@ -82,7 +90,8 @@ with zipfile.ZipFile(args.dank_jar) as plugin_archive:
 manifest = {"files": {str(p.relative_to(args.output)): digest(p) for p in [server / "plugins/DankTech2.jar",
     server / "plugins/Slimefun.jar", server / "server.jar", server / "plugins/PackPreservationProbe.jar",
     args.output / "PackPreservationProbe.java"]}, "java": java_version.stderr, "gui_guards": args.gui_guards,
-    "expected_dank_version": expected_version,
+    "expected_dank_version": expected_version, "numeric_preparation": args.numeric_preparation,
+    "pending_migration_restart": args.pending_migration_restart,
     "scope": "Real Paper inventory, PDC and registry; GUI refusal checks use a tracked Player-interface proxy, no connected players.",
     "results": []}
 (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
@@ -94,11 +103,16 @@ def run_phase(phase, expect_refusal=False):
         f"-Dprobe.expected-dank-version={expected_version}"]
     if expect_refusal:
         command.append("-Dprobe.expect-registry-refusal=true")
+    if args.pending_migration_restart:
+        command.append("-Dprobe.pending-migration-restart=true")
     registry_before_sha = digest(server / "plugins/DankTech2/dank_packs.yml") if expect_refusal else None
     if args.gui_guards:
         command.append("-Dprobe.gui-guards=true")
+    if args.numeric_preparation:
+        command.append("-Dprobe.numeric-preparation=true")
     command += ["-jar", "server.jar", "--nogui"]
-    with (server / f"native-{phase}.log").open("wb") as output:
+    phase_log = server / f"native-{phase}.log"
+    with phase_log.open("wb") as output:
         process = subprocess.Popen(command, cwd=server, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
         try:
             code = process.wait(timeout=180)
@@ -113,13 +127,20 @@ def run_phase(phase, expect_refusal=False):
             raise RuntimeError(f"Timed out waiting for native phase {phase}; inspect native-{phase}.log")
     result = server / f"probe-result-{phase}.txt"
     content = result.read_text() if result.exists() else "No probe result file"
-    passed = code == 0 and content.rstrip().endswith(f"PASS {phase}")
+    log_failure = None
+    try:
+        require_clean_world_log(phase_log)
+    except (OSError, RuntimeError) as failure:
+        log_failure = str(failure)
+        print(log_failure, flush=True)
+    passed = code == 0 and content.rstrip().endswith(f"PASS {phase}") and log_failure is None
     registry_after_sha = digest(server / "plugins/DankTech2/dank_packs.yml") if expect_refusal else None
     if expect_refusal:
         passed = passed and registry_before_sha == registry_after_sha
     manifest["results"].append({"phase": phase, "exit_code": code, "passed": passed,
         "checks": len(re.findall(r"^OK ", content, re.MULTILINE)), "result_sha256": digest(result) if result.exists() else None,
-        "refused_registry_sha256_before": registry_before_sha, "refused_registry_sha256_after": registry_after_sha})
+        "refused_registry_sha256_before": registry_before_sha, "refused_registry_sha256_after": registry_after_sha,
+        "world_log_clean": log_failure is None, "world_log_failure": log_failure})
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"{phase}: {'PASS' if passed else 'FAIL'} ({manifest['results'][-1]['checks']} checks)", flush=True)
     if not passed:
@@ -129,6 +150,29 @@ def run_phase(phase, expect_refusal=False):
 
 run_phase("first")
 run_phase("second")
+if args.pending_migration_restart:
+    registry = server / "plugins/DankTech2/dank_packs.yml"
+    before = registry.read_bytes()
+    (server / "probe-pending-registry-input.yml").write_bytes(before)
+    pending = registry.parent / "doctor-pack-migration-pending"
+    pending.mkdir()
+    # An incomplete receipt is intentional: even malformed evidence must block.
+    receipt_bytes = b"DKR1\x00interrupted-disposable-fixture"
+    receipt = pending / "interrupted.receipt"
+    receipt.write_bytes(receipt_bytes)
+    (server / "probe-pending-receipt-input.bin").write_bytes(receipt_bytes)
+    for phase in ("pending-migration", "pending-migration-repeat"):
+        run_phase(phase, expect_refusal=True)
+        if registry.read_bytes() != before or list(pending.iterdir()) != [receipt] or receipt.read_bytes() != receipt_bytes:
+            raise RuntimeError("Pending migration evidence or registry changed during refused startup/shutdown")
+        if "Pending Dank migration evidence prevents registry startup." not in (server / f"native-{phase}.log").read_text():
+            raise RuntimeError("Startup did not refuse for the expected pending-migration reason")
+    # Only this disposable fixture is archived; never auto-retire real receipts.
+    archived = server / "probe-pending-receipt-archived.bin"
+    receipt.rename(archived)
+    run_phase("pending-migration-cleared")
+    if list(pending.iterdir()) or archived.read_bytes() != receipt_bytes:
+        raise RuntimeError("Archived fixture evidence changed or a new pending operation appeared")
 if args.legacy_alias_restart:
     registry = server / "plugins/DankTech2/dank_packs.yml"
     before = registry.read_text()

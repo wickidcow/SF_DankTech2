@@ -75,6 +75,12 @@ public class DankUnloader extends SlimefunItem {
 
                 @Override
                 public void tick(Block block, SlimefunItem item, Config data) {
+                    final ConfigManager registry = ConfigManager.getInstance();
+                    // A pending migration may contain the only authoritative before-image.
+                    // Do not touch machine stock or recovery records until reconciliation.
+                    if (registry == null || !registry.isCurrentMenuGeneration(registry.captureMenuGeneration())) {
+                        return;
+                    }
                     final BlockMenu blockMenu = BlockStorage.getInventory(block);
                     final ItemStack inputItem = blockMenu.getItemInSlot(INPUT_SLOT);
                     final SlimefunItem slimefunItem = SlimefunItem.getByItem(inputItem);
@@ -95,7 +101,7 @@ public class DankUnloader extends SlimefunItem {
                     final DankPackInstance dankPackInstance = DataTypeMethods.getCustom(inputMeta, Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
                     final Boolean[] booleans = toggleStates.get(blockMenu.getLocation());
 
-                    if (ConfigManager.getInstance().checkDankDeletion(dankPackInstance.getId())) {
+                    if (registry.checkDankDeletion(dankPackInstance.getId())) {
                         inputItem.setAmount(0);
                         return;
                     }

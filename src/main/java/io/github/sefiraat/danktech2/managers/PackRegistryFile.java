@@ -39,7 +39,10 @@ final class PackRegistryFile {
     private PackRegistryFile() {}
 
     static YamlConfiguration load(Path file) throws IOException, InvalidConfigurationException {
-        String contents = Files.readString(file, StandardCharsets.UTF_8);
+        return loadContents(Files.readString(file, StandardCharsets.UTF_8));
+    }
+
+    static YamlConfiguration loadContents(String contents) throws InvalidConfigurationException {
         YamlConfiguration configuration = new YamlConfiguration();
         // Match Bukkit's registry-size limits rather than SnakeYAML's smaller defaults.
         LoaderOptions options = new LoaderOptions();
