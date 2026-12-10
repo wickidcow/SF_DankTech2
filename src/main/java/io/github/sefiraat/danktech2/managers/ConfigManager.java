@@ -375,6 +375,124 @@ public class ConfigManager {
         }
     }
 
+    /**
+     * Read-only semantic DKT1 preparation. Output and remainder are proposed
+     * after-images for separately qualified empty-slot admission, not observed
+     * insertion. The caller must bind actual menu, block, offer, readback and
+     * exclusive custody independently. No live writes or forced saves here.
+     */
+    DankMachineTransferReceipt prepareMachineTransferReceipt(ItemStack[] menu,
+            java.util.UUID operation, java.util.UUID world, int x, int y, int z,
+            long packId, int slot, ItemStack proposedOutput, ItemStack proposedRemainder)
+            throws IOException {
+        requireMigrationManager();
+        var directory = DankTech2.getInstance().getDataFolder().toPath();
+        PackMigrationRecoveryGate.requireClear(directory);
+        byte[][] menuBefore = machineMenuImage(menu);
+        if (menuBefore[DankMachineTransferReceipt.INPUT] == null
+                || menuBefore[DankMachineTransferReceipt.OUTPUT] != null
+                || proposedOutput == null || proposedOutput.isEmpty()) {
+            throw new IOException("Machine transfer requires a pack and a nonempty offer to an empty output");
+        }
+        byte[] output = proposedOutput.serializeAsBytes();
+        byte[] remainder = proposedRemainder == null ? null : proposedRemainder.serializeAsBytes();
+        if (output.length > 1024 * 1024 || (remainder != null && remainder.length > 1024 * 1024)) {
+            throw new IOException("Oversized machine offer");
+        }
+        ItemStack physical = ItemStack.deserializeBytes(menuBefore[DankMachineTransferReceipt.INPUT]);
+        ItemStack outputCopy = ItemStack.deserializeBytes(output);
+        ItemStack remainderCopy = remainder == null ? null : ItemStack.deserializeBytes(remainder);
+        if (!Arrays.equals(output, outputCopy.serializeAsBytes())
+                || (remainder != null && !Arrays.equals(remainder, remainderCopy.serializeAsBytes()))) {
+            throw new IOException("Machine offer did not round trip");
+        }
+        if (!(SlimefunItem.getByItem(physical) instanceof DankPack)) {
+            throw new IOException("Machine input is not a registered Dank pack");
+        }
+        DankPackInstance value = DataTypeMethods.getCustom(physical.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        if (value == null || value.getId() != packId || value.getLastUser() == null) {
+            throw new IOException("Machine pack identity mismatch");
+        }
+        var identity = new DankMachineTransferReceipt.Identity(operation, world, x, y, z,
+                packId, slot, outputCopy.getAmount());
+        byte[] inputBefore = menuBefore[DankMachineTransferReceipt.INPUT];
+        ItemStack replacement = io.github.sefiraat.danktech2.diagnostics.DankUnloadPreparation.prepare(
+                physical, slot, outputCopy, remainderCopy);
+        byte[] inputAfter = replacement.serializeAsBytes();
+        if (!Arrays.equals(inputBefore, physical.serializeAsBytes())
+                || !Arrays.equals(inputAfter, ItemStack.deserializeBytes(inputAfter).serializeAsBytes())) {
+            throw new IOException("Machine input did not round trip");
+        }
+
+        var file = directory.resolve("dank_packs.yml");
+        String key = Long.toString(packId);
+        RegistryBeforeImage disk = RegistryBeforeImage.capture(file);
+        byte[] before = disk.bytes();
+        try {
+            FileConfiguration original = PackRegistryFile.loadContents(disk.contents());
+            byte[] canonical = RegistryReplacementImage.encode(original.saveToString());
+            byte[] memory = migrationMemoryImage();
+            RegistryReplacementImage.requireExact(before, canonical, "machine registry canonical before");
+            RegistryReplacementImage.requireExact(before, memory, "machine registry memory before");
+            requireRegistryItems(original, dankPacks, null);
+            if (!matchesRegistryMirror(original, key, value.getLastUser(), inputBefore)
+                    || !matchesRegistryMirror(key, value.getLastUser(), inputBefore)) {
+                throw new IOException("Missing or divergent machine pack mirror");
+            }
+            FileConfiguration staged = PackRegistryFile.loadContents(disk.contents());
+            staged.set(key + ".item", ItemStack.deserializeBytes(inputAfter));
+            byte[] after = RegistryReplacementImage.encode(staged.saveToString());
+            FileConfiguration reread = PackRegistryFile.loadContents(
+                    new String(after, java.nio.charset.StandardCharsets.UTF_8));
+            if (!matchesRegistryMirror(reread, key, value.getLastUser(), inputAfter)) {
+                throw new IOException("Machine mirror did not round trip");
+            }
+            requireRegistryItems(original, reread, key);
+            byte[] roundtrip = RegistryReplacementImage.encode(reread.saveToString());
+            reread.set(key + ".item", ItemStack.deserializeBytes(inputBefore));
+            requireRegistryItems(original, reread, null);
+            byte[] inverse = RegistryReplacementImage.encode(reread.saveToString());
+            RegistryReplacementImage images = RegistryReplacementImage.prove(before, after,
+                    canonical, memory, roundtrip, inverse, 1);
+
+            requireMigrationManager();
+            PackMigrationRecoveryGate.requireClear(directory);
+            RegistryReplacementImage.requireExact(before, migrationMemoryImage(), "machine registry final memory");
+            requireRegistryItems(original, dankPacks, null);
+            if (!disk.stillMatches(file) || !Arrays.deepEquals(menuBefore, machineMenuImage(menu))
+                    || !Arrays.equals(output, proposedOutput.serializeAsBytes())
+                    || (remainder != null && !Arrays.equals(remainder, proposedRemainder.serializeAsBytes()))) {
+                throw new IOException("Machine evidence changed during preparation");
+            }
+            return new DankMachineTransferReceipt(identity, menuBefore, inputAfter, output,
+                    images.before(), images.after());
+        } catch (InvalidConfigurationException failure) {
+            throw new IOException("Cannot prepare machine registry evidence", failure);
+        }
+    }
+
+    private static byte[][] machineMenuImage(ItemStack[] menu) throws IOException {
+        if (menu == null || menu.length != DankMachineTransferReceipt.SIZE) {
+            throw new IOException("Unexpected machine menu layout");
+        }
+        byte[][] image = new byte[menu.length][];
+        long total = 0;
+        for (int i = 0; i < menu.length; i++) {
+            ItemStack item = menu[i];
+            if (item == null) continue;
+            if (item.isEmpty()) throw new IOException("Noncanonical empty machine slot");
+            byte[] bytes = item.serializeAsBytes();
+            total += bytes.length;
+            if (bytes.length == 0 || bytes.length > 1024 * 1024 || total > 16L * 1024 * 1024
+                    || !Arrays.equals(bytes, ItemStack.deserializeBytes(bytes).serializeAsBytes())) {
+                throw new IOException("Unqualified machine item image");
+            }
+            image[i] = bytes;
+        }
+        return image;
+    }
+
     private void requireMigrationManager() throws IOException {
         if (!Bukkit.isPrimaryThread() || instance != this || DankTech2.getConfigManager() != this
                 || !DankTech2.getInstance().isEnabled()) {

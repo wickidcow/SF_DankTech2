@@ -18,10 +18,10 @@ import java.util.Objects;
  * slot and bind its actual readback and returned remainder to the same offer.
  * Never publishes stock, a menu slot, the registry or a recovery receipt.
  */
-final class DankUnloadPreparation {
+public final class DankUnloadPreparation {
     private DankUnloadPreparation() {}
 
-    static ItemStack prepare(ItemStack pack, int slot, ItemStack observed, ItemStack remainder) {
+    public static ItemStack prepare(ItemStack pack, int slot, ItemStack observed, ItemStack remainder) {
         if (pack == null || pack.isEmpty() || pack.getAmount() != 1
                 || !(SlimefunItem.getByItem(pack) instanceof DankPack registered)) {
             throw refusal("Unqualified physical Dank pack");

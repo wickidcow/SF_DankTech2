@@ -197,6 +197,7 @@ public final class PackPreservationProbe extends JavaPlugin {
 
         registry.saveDankPack(maximumIdPack);
         check(!registry.checkDankDeletion(Long.MAX_VALUE), "actual registry retains Long.MAX_VALUE identity");
+        machineReceiptPreparation(registry, maximumIdPack);
         inventory.clear();
         inventory.setItem(0, replacement);
         inventory.setItem(1, upgradedTrash);
@@ -1237,6 +1238,72 @@ public final class PackPreservationProbe extends JavaPlugin {
 
     private static void click(ChestMenu menu, Player player, int slot, boolean right, boolean shift) {
         menu.getMenuClickHandler(slot).onClick(player, slot, menu.getItemInSlot(slot), new ClickAction(right, shift));
+    }
+
+    /** Native read-only semantic DKT1 evidence; not a live transfer or lease. */
+    private void machineReceiptPreparation(ConfigManager registry, ItemStack pack) throws Throwable {
+        Path disk = Path.of("plugins/DankTech2/dank_packs.yml");
+        registry.saveAll();
+        byte[] before = Files.readAllBytes(disk);
+        List<String> memory = nativeImages(registry.getAllPacks().toArray(ItemStack[]::new));
+        ItemStack[] menu = new ItemStack[45];
+        menu[10] = pack.clone();
+        menu[0] = richItem(Material.STONE, "machine-sentinel");
+        menu[44] = richItem(Material.DIAMOND_SWORD, "machine-sentinel-last");
+        List<String> original = nativeImages(menu);
+        DankPackInstance data = DataTypeMethods.getCustom(pack.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        ItemStack out = data.getItem(0).clone();
+        out.setAmount(3);
+        ItemStack remainder = data.getItem(0).clone();
+        remainder.setAmount(Math.min(data.getAmount(0) - 1, out.getMaxStackSize()) - 3);
+        Method prepareReceipt = ConfigManager.class.getDeclaredMethod("prepareMachineTransferReceipt",
+                ItemStack[].class, java.util.UUID.class, java.util.UUID.class,
+                int.class, int.class, int.class, long.class, int.class, ItemStack.class, ItemStack.class);
+        prepareReceipt.setAccessible(true);
+        java.util.UUID operation = java.util.UUID.randomUUID();
+        java.util.UUID world = Bukkit.getWorlds().get(0).getUID();
+        Object receipt = invokeOn(prepareReceipt, registry, menu, operation, world,
+                17, 100, 25, data.getId(), 0, out, remainder);
+        Method menuAfter = receipt.getClass().getDeclaredMethod("menuAfter");
+        Method registryAfter = receipt.getClass().getDeclaredMethod("registryAfter");
+        menuAfter.setAccessible(true);
+        registryAfter.setAccessible(true);
+        byte[][] after = (byte[][]) menuAfter.invoke(receipt);
+        ItemStack changed = ItemStack.deserializeBytes(after[10]);
+        DankPackInstance actual = DataTypeMethods.getCustom(changed.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        check((long) actual.getAmount(0) + out.getAmount() == data.getAmount(0)
+                && actual.getAmount(1) == data.getAmount(1) && actual.getAmount(8) == data.getAmount(8)
+                && Arrays.equals(after[16], out.serializeAsBytes()), "machine receipt native quantity and output exact");
+        for (int i = 0; i < 45; i++) {
+            if (i == 10 || i == 16) continue;
+            check(Arrays.equals(after[i], menu[i] == null ? null : menu[i].serializeAsBytes()),
+                    "machine receipt nonparticipant exact " + i);
+        }
+        YamlConfiguration prepared = new YamlConfiguration();
+        prepared.loadFromString(new String((byte[]) registryAfter.invoke(receipt), java.nio.charset.StandardCharsets.UTF_8));
+        check(Arrays.equals(after[10], prepared.getItemStack(data.getId() + ".item").serializeAsBytes())
+                && data.getLastUser().equals(prepared.getString(data.getId() + ".last_user")),
+                "machine receipt exact physical mirror and owner");
+        // Wrong pack ID, full output, and mismatched offer must refuse without writes.
+        expectRuntime(() -> {
+            try { invokeOn(prepareReceipt, registry, menu, operation, world,
+                    17, 100, 25, data.getId() - 1, 0, out, remainder); }
+            catch (java.io.IOException refusal) { throw new IllegalStateException(refusal); }
+        });
+        menu[16] = new ItemStack(Material.DIRT);
+        expectRuntime(() -> {
+            try { invokeOn(prepareReceipt, registry, menu, operation, world,
+                    17, 100, 25, data.getId(), 0, out, remainder); }
+            catch (java.io.IOException refusal) { throw new IllegalStateException(refusal); }
+        });
+        menu[16] = null;
+        expectRuntime(() -> invokeOn(prepareReceipt, registry, menu, operation, world,
+                17, 100, 25, data.getId(), 0, new ItemStack(Material.DIRT, 3), remainder));
+        check(original.equals(nativeImages(menu)) && Arrays.equals(before, Files.readAllBytes(disk))
+                && memory.equals(nativeImages(registry.getAllPacks().toArray(ItemStack[]::new))),
+                "machine receipt preparation and refused offers leave all live evidence exact");
     }
 
     /** Actual native bytes and historical codec; no claim of live unloader custody. */
