@@ -1,6 +1,9 @@
 package io.github.sefiraat.danktech2.managers;
 
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.util.zip.GZIPOutputStream;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -81,7 +84,61 @@ final class DankMachineTransferReceiptChecks {
         byte[][] huge = restored.menuBefore(); for (int i = 0; i < 17; i++) huge[i] = new byte[1024*1024];
         huge[OUT] = null; huge[17] = new byte[1024*1024]; huge[18] = new byte[1024*1024];
         refuses(() -> new DankMachineTransferReceipt(id, huge, b(4), b(5), b(6), b(7)));
+        // Root component entry order is not a changed item; raw receipts and
+        // registry bytes are never canonicalized. Different count/PDC remain conflicts.
+        byte[][] nativeMenu = new byte[45][];
+        nativeMenu[IN] = nativeImage(20, 7, false);
+        nativeMenu[0] = nativeImage(1, 8, false);
+        var ordered = new DankMachineTransferReceipt(id, nativeMenu, nativeImage(17, 7, false),
+            nativeImage(3, 7, false), b(6), b(7));
+        byte[] rawReceipt = ordered.encode();
+        var decodedOrder = DankMachineTransferReceipt.decode(rawReceipt);
+        byte[][] nativeBefore = decodedOrder.menuBefore();
+        nativeBefore[IN] = nativeImage(20, 7, true);
+        nativeBefore[0] = nativeImage(1, 8, true);
+        check(decodedOrder.classify(nativeBefore, b(6), b(6)).allBefore());
+        byte[][] nativeAfter = decodedOrder.menuAfter();
+        nativeAfter[IN] = nativeImage(17, 7, true);
+        nativeAfter[OUT] = nativeImage(3, 7, true);
+        nativeAfter[0] = nativeImage(1, 8, true);
+        check(decodedOrder.classify(nativeAfter, b(7), b(7)).allAfter());
+        check(!decodedOrder.classify(nativeAfter, b(6), b(7)).conflict());
+        check(decodedOrder.classify(nativeAfter, b(100), b(7)).conflict());
+        nativeAfter[0] = nativeImage(2, 8, true);
+        check(decodedOrder.classify(nativeAfter, b(7), b(7)).conflict());
+        nativeAfter[0] = nativeImage(1, 9, true);
+        check(decodedOrder.classify(nativeAfter, b(7), b(7)).conflict());
+        nativeAfter[0] = nativeImage(1, 8, true);
+        nativeAfter[OUT] = nativeImage(4, 7, true);
+        check(decodedOrder.classify(nativeAfter, b(7), b(7)).conflict());
+        check(Arrays.equals(rawReceipt, decodedOrder.encode()));
+        check(Arrays.deepEquals(nativeMenu, decodedOrder.menuBefore()));
+        refuses(() -> new DankMachineTransferReceipt(id, nativeMenu, nativeImage(20, 7, true),
+            nativeImage(3, 7, false), b(6), b(7)));
         System.out.println(checks + " machine transfer receipt checks passed");
     }
+    private static byte[] nativeImage(int count, long pdc, boolean reverse) throws IOException {
+        var bytes = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(bytes); var out = new DataOutputStream(gzip)) {
+            out.writeByte(10); out.writeUTF("");
+            out.writeByte(3); out.writeUTF("count"); out.writeInt(count);
+            out.writeByte(10); out.writeUTF("components");
+            if (!reverse) damage(out);
+            out.writeByte(10); out.writeUTF("minecraft:custom_data");
+            out.writeByte(10); out.writeUTF("PublicBukkitValues");
+            out.writeByte(4); out.writeUTF("outside:counter"); out.writeLong(pdc);
+            out.writeByte(0); out.writeByte(0);
+            if (reverse) damage(out);
+            out.writeByte(0);
+            out.writeByte(8); out.writeUTF("id"); out.writeUTF("minecraft:cobblestone");
+            out.writeByte(0);
+        }
+        return bytes.toByteArray();
+    }
+
+    private static void damage(DataOutputStream out) throws IOException {
+        out.writeByte(3); out.writeUTF("minecraft:damage"); out.writeInt(13);
+    }
+
     public static void main(String[] args) throws Exception { run(); }
 }

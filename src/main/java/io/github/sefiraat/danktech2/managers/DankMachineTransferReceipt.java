@@ -1,5 +1,7 @@
 package io.github.sefiraat.danktech2.managers;
 
+import io.github.sefiraat.danktech2.diagnostics.NativeComponentOrderProof;
+
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
@@ -7,7 +9,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.UUID;
 
-/** Exact machine transfer recovery evidence. No authority, lease, replay or writes. */
+/** Raw machine transfer recovery evidence; only native root component order may vary at readback. No authority, lease, replay or writes. */
 final class DankMachineTransferReceipt {
     static final int SIZE = 45, INPUT = 10, OUTPUT = 16;
     private static final int MAGIC = 0x444b5431; // DKT1, distinct from player migration DKR1
@@ -24,6 +26,7 @@ final class DankMachineTransferReceipt {
     }
 
     enum Stage { BEFORE, AFTER, CONFLICT }
+    // otherSlotsExact means raw equality or proved root-component order only; registry stages remain byte-exact.
     record State(Stage input, Stage output, Stage memory, Stage disk, boolean otherSlotsExact) {
         boolean allBefore() { return otherSlotsExact && input == Stage.BEFORE && output == Stage.BEFORE
             && memory == Stage.BEFORE && disk == Stage.BEFORE; }
@@ -60,7 +63,7 @@ final class DankMachineTransferReceipt {
         this.outputAfter = copy(outputAfter, ITEM_MAX);
         this.registryBefore = copy(registryBefore, REGISTRY_MAX);
         this.registryAfter = copy(registryAfter, REGISTRY_MAX);
-        if (Arrays.equals(this.before[INPUT], this.inputAfter)
+        if (NativeComponentOrderProof.sameMachineImage(this.before[INPUT], this.inputAfter)
                 || Arrays.equals(this.registryBefore, this.registryAfter)) {
             throw new IllegalArgumentException("Transfer must change input and registry");
         }
@@ -94,10 +97,17 @@ final class DankMachineTransferReceipt {
         }
         boolean other = true;
         for (int i = 0; i < SIZE; i++) {
-            if (i != INPUT && i != OUTPUT && !Arrays.equals(before[i], menu[i])) other = false;
+            if (i != INPUT && i != OUTPUT && !NativeComponentOrderProof.sameMachineImage(before[i], menu[i])) other = false;
         }
-        return new State(stage(before[INPUT], inputAfter, menu[INPUT]), stage(null, outputAfter, menu[OUTPUT]),
+        return new State(itemStage(before[INPUT], inputAfter, menu[INPUT]), itemStage(null, outputAfter, menu[OUTPUT]),
             stage(registryBefore, registryAfter, memory), stage(registryBefore, registryAfter, disk), other);
+    }
+
+    private static Stage itemStage(byte[] before, byte[] after, byte[] actual) {
+        boolean isBefore = NativeComponentOrderProof.sameMachineImage(before, actual);
+        boolean isAfter = NativeComponentOrderProof.sameMachineImage(after, actual);
+        if (isBefore == isAfter) return Stage.CONFLICT;
+        return isBefore ? Stage.BEFORE : Stage.AFTER;
     }
 
     private static Stage stage(byte[] before, byte[] after, byte[] actual) {

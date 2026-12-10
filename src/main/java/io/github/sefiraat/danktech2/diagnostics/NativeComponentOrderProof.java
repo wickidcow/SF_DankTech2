@@ -9,7 +9,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.GZIPInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 /**
  * Narrow native NBT proof for an observed historical array codec behavior:
@@ -18,13 +21,18 @@ import java.util.zip.GZIPInputStream;
  * root field, list, primitive and typed PDC must otherwise be byte-identical.
  * Not an item matcher, serializer, or migration permission.
  */
-final class NativeComponentOrderProof {
+public final class NativeComponentOrderProof {
     private static final int MAX_COMPRESSED = 1024 * 1024;
     private static final int MAX_RAW = 4 * 1024 * 1024;
     private static final int MAX_DEPTH = 64;
     private static final int MAX_NODES = 131_072;
 
     private NativeComponentOrderProof() {}
+
+    /** Only for detached machine receipt admission/readback, never stock matching. */
+    public static boolean sameMachineImage(byte[] expected, byte[] actual) {
+        return Arrays.equals(expected, actual) || onlyComponentOrderDiffers(expected, actual);
+    }
 
     static boolean onlyComponentOrderDiffers(byte[] expected, byte[] actual) {
         try {
@@ -46,11 +54,7 @@ final class NativeComponentOrderProof {
 
     private static Parsed parse(byte[] compressed) throws IOException {
         if (compressed == null || compressed.length == 0 || compressed.length > MAX_COMPRESSED) throw invalid();
-        byte[] raw;
-        try (var in = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
-            raw = in.readNBytes(MAX_RAW + 1);
-        }
-        if (raw.length > MAX_RAW) throw invalid();
+        byte[] raw = inflateSingleMember(compressed);
         Cursor c = new Cursor(raw);
         if (c.u8() != 10) throw invalid();
         c.name();
@@ -85,6 +89,41 @@ final class NativeComponentOrderProof {
         System.arraycopy(raw, 0, root, 0, bodyStart);
         System.arraycopy(raw, bodyEnd, root, bodyStart, raw.length - bodyEnd);
         return new Parsed(root, components);
+    }
+
+    // Admit only the single, flag-free GZIP member emitted by the native codec.
+    // GZIPInputStream can ignore trailing non-member bytes; a receipt proof must not.
+    private static byte[] inflateSingleMember(byte[] compressed) throws IOException {
+        if (compressed.length < 18 || (compressed[0] & 255) != 0x1f
+                || (compressed[1] & 255) != 0x8b || compressed[2] != 8 || compressed[3] != 0) throw invalid();
+        int trailer = compressed.length - 8;
+        var inflater = new Inflater(true);
+        try (var out = new ByteArrayOutputStream()) {
+            inflater.setInput(compressed, 10, trailer - 10);
+            byte[] buffer = new byte[8192];
+            while (!inflater.finished()) {
+                int size = inflater.inflate(buffer);
+                if (size == 0 && !inflater.finished()) throw invalid();
+                if (size > MAX_RAW - out.size()) throw invalid();
+                out.write(buffer, 0, size);
+            }
+            if (inflater.getRemaining() != 0) throw invalid();
+            byte[] raw = out.toByteArray();
+            var crc = new CRC32();
+            crc.update(raw);
+            if (crc.getValue() != unsignedLittleEndian(compressed, trailer)
+                    || raw.length != unsignedLittleEndian(compressed, trailer + 4)) throw invalid();
+            return raw;
+        } catch (DataFormatException failure) {
+            throw invalid();
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static long unsignedLittleEndian(byte[] bytes, int index) {
+        return (bytes[index] & 255L) | ((bytes[index + 1] & 255L) << 8)
+            | ((bytes[index + 2] & 255L) << 16) | ((bytes[index + 3] & 255L) << 24);
     }
 
     private static IOException invalid() { return new IOException("Unqualified native NBT stream"); }

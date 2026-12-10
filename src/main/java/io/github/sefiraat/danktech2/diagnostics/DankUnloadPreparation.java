@@ -90,7 +90,9 @@ public final class DankUnloadPreparation {
     }
 
     private static void requireExact(byte[] expected, byte[] actual) {
-        if (!Arrays.equals(expected, actual)) throw refusal("Exact native item proof failed");
+        if (!NativeComponentOrderProof.sameMachineImage(expected, actual)) {
+            throw refusal("Native machine item image proof failed");
+        }
     }
 
     private static IllegalArgumentException refusal(String reason) {

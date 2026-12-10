@@ -1341,6 +1341,20 @@ public final class PackPreservationProbe extends JavaPlugin {
         check((boolean) allBefore.invoke(state)
                 && (boolean) allAfter.invoke(invokeOn(classify, decoded, newMenu, registryNew, registryNew)),
                 "machine receipt native before and after classification exact");
+        // Actual native codec readback of every occupied slot must classify
+        // identically without replacing any raw receipt image.
+        byte[][] rereadBefore = (byte[][]) menuBefore.invoke(decoded);
+        byte[][] rereadAfter = (byte[][]) menuAfter.invoke(decoded);
+        for (byte[][] image : List.of(rereadBefore, rereadAfter)) {
+            for (int i = 0; i < image.length; i++) {
+                if (image[i] != null) image[i] = ItemStack.deserializeBytes(image[i]).serializeAsBytes();
+            }
+        }
+        check((boolean) allBefore.invoke(invokeOn(classify, decoded, rereadBefore, before, before))
+                && (boolean) allAfter.invoke(invokeOn(classify, decoded, rereadAfter, registryNew, registryNew)),
+                "machine receipt native codec readback retains exact payload and states");
+        check(Arrays.equals(document, (byte[]) encode.invoke(decoded)),
+                "machine receipt readback never rewrites original encoded evidence");
         Object mixed = invokeOn(classify, decoded, newMenu, before, registryNew);
         check(!(boolean) allBefore.invoke(mixed) && !(boolean) allAfter.invoke(mixed)
                 && !(boolean) conflict.invoke(mixed), "machine receipt native mixed state remains partial");

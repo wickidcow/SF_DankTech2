@@ -2,6 +2,7 @@ package io.github.sefiraat.danktech2.managers;
 
 import io.github.sefiraat.danktech2.DankTech2;
 import io.github.sefiraat.danktech2.core.DankPackInstance;
+import io.github.sefiraat.danktech2.diagnostics.NativeComponentOrderProof;
 import io.github.sefiraat.danktech2.diagnostics.PackNumericPlan;
 import io.github.sefiraat.danktech2.diagnostics.PortablePackNumericPreparation;
 import io.github.sefiraat.danktech2.slimefun.packs.DankPack;
@@ -402,8 +403,8 @@ public class ConfigManager {
         ItemStack physical = ItemStack.deserializeBytes(menuBefore[DankMachineTransferReceipt.INPUT]);
         ItemStack outputCopy = ItemStack.deserializeBytes(output);
         ItemStack remainderCopy = remainder == null ? null : ItemStack.deserializeBytes(remainder);
-        if (!Arrays.equals(output, outputCopy.serializeAsBytes())
-                || (remainder != null && !Arrays.equals(remainder, remainderCopy.serializeAsBytes()))) {
+        if (!NativeComponentOrderProof.sameMachineImage(output, outputCopy.serializeAsBytes())
+                || (remainder != null && !NativeComponentOrderProof.sameMachineImage(remainder, remainderCopy.serializeAsBytes()))) {
             throw new IOException("Machine offer did not round trip");
         }
         if (!(SlimefunItem.getByItem(physical) instanceof DankPack)) {
@@ -420,8 +421,8 @@ public class ConfigManager {
         ItemStack replacement = io.github.sefiraat.danktech2.diagnostics.DankUnloadPreparation.prepare(
                 physical, slot, outputCopy, remainderCopy);
         byte[] inputAfter = replacement.serializeAsBytes();
-        if (!Arrays.equals(inputBefore, physical.serializeAsBytes())
-                || !Arrays.equals(inputAfter, ItemStack.deserializeBytes(inputAfter).serializeAsBytes())) {
+        if (!NativeComponentOrderProof.sameMachineImage(inputBefore, physical.serializeAsBytes())
+                || !NativeComponentOrderProof.sameMachineImage(inputAfter, ItemStack.deserializeBytes(inputAfter).serializeAsBytes())) {
             throw new IOException("Machine input did not round trip");
         }
 
@@ -460,9 +461,9 @@ public class ConfigManager {
             PackMigrationRecoveryGate.requireClear(directory);
             RegistryReplacementImage.requireExact(before, migrationMemoryImage(), "machine registry final memory");
             requireRegistryItems(original, dankPacks, null);
-            if (!disk.stillMatches(file) || !Arrays.deepEquals(menuBefore, machineMenuImage(menu))
-                    || !Arrays.equals(output, proposedOutput.serializeAsBytes())
-                    || (remainder != null && !Arrays.equals(remainder, proposedRemainder.serializeAsBytes()))) {
+            if (!disk.stillMatches(file) || !sameMachineMenu(menuBefore, machineMenuImage(menu))
+                    || !NativeComponentOrderProof.sameMachineImage(output, proposedOutput.serializeAsBytes())
+                    || (remainder != null && !NativeComponentOrderProof.sameMachineImage(remainder, proposedRemainder.serializeAsBytes()))) {
                 throw new IOException("Machine evidence changed during preparation");
             }
             return new DankMachineTransferReceipt(identity, menuBefore, inputAfter, output,
@@ -489,13 +490,21 @@ public class ConfigManager {
                         + " (item=" + bytes.length + ", cumulative=" + total + ")");
             }
             byte[] readback = ItemStack.deserializeBytes(bytes).serializeAsBytes();
-            if (!Arrays.equals(bytes, readback)) {
+            if (!NativeComponentOrderProof.sameMachineImage(bytes, readback)) {
                 throw new IOException("Unqualified machine item image round trip at slot " + i
                         + " (before=" + bytes.length + ", readback=" + readback.length + ")");
             }
             image[i] = bytes;
         }
         return image;
+    }
+
+    private static boolean sameMachineMenu(byte[][] expected, byte[][] actual) {
+        if (expected.length != DankMachineTransferReceipt.SIZE || actual.length != expected.length) return false;
+        for (int i = 0; i < expected.length; i++) {
+            if (!NativeComponentOrderProof.sameMachineImage(expected[i], actual[i])) return false;
+        }
+        return true;
     }
 
     private void requireMigrationManager() throws IOException {
