@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
+from fixture_world import flat_world_properties, require_clean_world_log
 
 
 def main():
@@ -22,8 +23,9 @@ def main():
     (root / "eula.txt").write_text("eula=true\n")
     (root / "server.properties").write_text(
         "server-ip=127.0.0.1\nserver-port=0\nonline-mode=false\n"
-        "level-name=world\nlevel-type=minecraft:flat\ngenerate-structures=false\n"
-        "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=-1\n"
+        "level-name=world\n"
+        + flat_world_properties()
+        + "view-distance=2\nsimulation-distance=2\npause-when-empty-seconds=-1\n"
     )
     log = root / "bootstrap.log"
     with log.open("wb") as output:
@@ -50,9 +52,7 @@ def main():
     for directory in ("libraries", "cache", "versions", "world", "config"):
         if not (root / directory).is_dir():
             raise RuntimeError("Missing required bootstrap directory: " + directory)
-    text = log.read_text(errors="replace").lower()
-    if "thread failed main thread check" in text or "accessing poi chunk" in text:
-        raise RuntimeError("Bootstrap logged an ownership violation")
+    require_clean_world_log(log)
 
 
 if __name__ == "__main__":

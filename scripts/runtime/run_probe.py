@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
+from fixture_world import flat_world_properties, require_clean_world_log
 
 
 def digest(path):
@@ -34,6 +35,8 @@ parser.add_argument("--pending-migration-restart", action="store_true")
 args = parser.parse_args()
 if args.output.exists():
     raise SystemExit("Refusing to reuse an existing output directory; choose a fresh disposable path")
+# Do not inherit a failed generator or ownership epoch from the cached fixture.
+require_clean_world_log(args.cached_server / "bootstrap.log")
 source = Path(__file__).parent / "src/audit/PackPreservationProbe.java"
 args.output.mkdir(parents=True)
 server = args.output / "server"
@@ -58,7 +61,8 @@ else:
 (server / "eula.txt").write_text("eula=true\n")
 (server / "server.properties").write_text(
     "server-ip=127.0.0.1\nserver-port=0\nlevel-name=world\nonline-mode=false\n"
-    "enforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n"
+    + flat_world_properties()
+    + "enforce-secure-profile=false\nview-distance=2\nsimulation-distance=2\n"
     "spawn-protection=0\nwhite-list=true\nmax-players=1\nmax-tick-time=60000\n"
     "pause-when-empty-seconds=-1\n"
 )
@@ -107,7 +111,8 @@ def run_phase(phase, expect_refusal=False):
     if args.numeric_preparation:
         command.append("-Dprobe.numeric-preparation=true")
     command += ["-jar", "server.jar", "--nogui"]
-    with (server / f"native-{phase}.log").open("wb") as output:
+    phase_log = server / f"native-{phase}.log"
+    with phase_log.open("wb") as output:
         process = subprocess.Popen(command, cwd=server, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT)
         try:
             code = process.wait(timeout=180)
@@ -122,13 +127,20 @@ def run_phase(phase, expect_refusal=False):
             raise RuntimeError(f"Timed out waiting for native phase {phase}; inspect native-{phase}.log")
     result = server / f"probe-result-{phase}.txt"
     content = result.read_text() if result.exists() else "No probe result file"
-    passed = code == 0 and content.rstrip().endswith(f"PASS {phase}")
+    log_failure = None
+    try:
+        require_clean_world_log(phase_log)
+    except (OSError, RuntimeError) as failure:
+        log_failure = str(failure)
+        print(log_failure, flush=True)
+    passed = code == 0 and content.rstrip().endswith(f"PASS {phase}") and log_failure is None
     registry_after_sha = digest(server / "plugins/DankTech2/dank_packs.yml") if expect_refusal else None
     if expect_refusal:
         passed = passed and registry_before_sha == registry_after_sha
     manifest["results"].append({"phase": phase, "exit_code": code, "passed": passed,
         "checks": len(re.findall(r"^OK ", content, re.MULTILINE)), "result_sha256": digest(result) if result.exists() else None,
-        "refused_registry_sha256_before": registry_before_sha, "refused_registry_sha256_after": registry_after_sha})
+        "refused_registry_sha256_before": registry_before_sha, "refused_registry_sha256_after": registry_after_sha,
+        "world_log_clean": log_failure is None, "world_log_failure": log_failure})
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"{phase}: {'PASS' if passed else 'FAIL'} ({manifest['results'][-1]['checks']} checks)", flush=True)
     if not passed:
