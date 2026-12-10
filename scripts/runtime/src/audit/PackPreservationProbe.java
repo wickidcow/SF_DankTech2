@@ -138,6 +138,7 @@ public final class PackPreservationProbe extends JavaPlugin {
     private void first() throws Throwable {
         ItemStack upgradedTrash = trashUpgrade();
         ItemStack original = pack();
+        unloadPreparationGuards(original);
         ItemStack untouchedOriginal = original.clone();
         ItemStack maximumIdPack = (ItemStack) invoke(prepare, original, Long.MAX_VALUE);
         check(id(maximumIdPack) == Long.MAX_VALUE, "admin preparation retains full 64-bit replacement ID");
@@ -1193,6 +1194,65 @@ public final class PackPreservationProbe extends JavaPlugin {
 
     private static void click(ChestMenu menu, Player player, int slot, boolean right, boolean shift) {
         menu.getMenuClickHandler(slot).onClick(player, slot, menu.getItemInSlot(slot), new ClickAction(right, shift));
+    }
+
+    /** Actual native bytes and historical codec; no claim of live unloader custody. */
+    private void unloadPreparationGuards(ItemStack original) throws Throwable {
+        Method unload = method(DankTech2.getInstance().getClass().getClassLoader(),
+            "io.github.sefiraat.danktech2.diagnostics.DankUnloadPreparation", "prepare",
+            ItemStack.class, int.class, ItemStack.class, ItemStack.class);
+        byte[] before = original.serializeAsBytes();
+        DankPackInstance data = DataTypeMethods.getCustom(original.getItemMeta(),
+            Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        ItemStack template = data.getItem(0);
+        int offer = Math.min(data.getAmount(0) - 1, template.getMaxStackSize());
+        for (int moved : new int[]{0, 1, offer - 1, offer}) {
+            ItemStack output = moved == 0 ? null : template.clone();
+            if (output != null) output.setAmount(moved);
+            ItemStack remainder = moved == offer ? null : template.clone();
+            if (remainder != null) remainder.setAmount(offer - moved);
+            ItemStack result = (ItemStack) invoke(unload, original, 0, output, remainder);
+            DankPackInstance actual = DataTypeMethods.getCustom(result.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+            check((long) actual.getAmount(0) + moved == Integer.MAX_VALUE
+                && actual.getAmount(8) == 37 && actual.getAmount(1) == 1
+                && actual.getId() == ORIGINAL_ID && actual.getLastUser().equals("ExactOwner"),
+                "detached unloader count conserves accepted output " + moved);
+            ItemMeta meta = result.getItemMeta();
+            PersistentDataContainer nested = meta.getPersistentDataContainer()
+                .get(Keys.DANK_INSTANCE, PersistentDataType.TAG_CONTAINER);
+            nested.set(PersistentDankInstanceType.DANK_AMOUNTS,
+                PersistentDataType.INTEGER_ARRAY, data.getAmounts().clone());
+            meta.getPersistentDataContainer().set(Keys.DANK_INSTANCE, PersistentDataType.TAG_CONTAINER, nested);
+            check(result.setItemMeta(meta) && Arrays.equals(before, result.serializeAsBytes())
+                && Arrays.equals(before, original.serializeAsBytes()),
+                "detached unloader inverse preserves all private metadata " + moved);
+        }
+        ItemStack sword = data.getItem(8).clone();
+        ItemStack swordResult = (ItemStack) invoke(unload, original, 8, sword, null);
+        check(DataTypeMethods.getCustom(swordResult.getItemMeta(), Keys.DANK_INSTANCE,
+            PersistentDankInstanceType.TYPE).getAmount(8) == 36, "nonstackable offer removes exactly one");
+        ItemStack kept = (ItemStack) invoke(unload, original, 1, null, null);
+        check(Arrays.equals(before, kept.serializeAsBytes()), "reserve one is an exact no-op");
+        expectRuntime(() -> invoke(unload, original, 0, template, null));
+        expectRuntime(() -> invoke(unload, original, 0, new ItemStack(Material.DIRT, offer), null));
+        expectRuntime(() -> invoke(unload, original, 1, data.getItem(1), null));
+        expectRuntime(() -> invoke(unload, original, 2, null, null));
+        expectRuntime(() -> invoke(unload, original, -1, null, null));
+        ItemStack malformed = original.clone();
+        ItemMeta malformedMeta = malformed.getItemMeta();
+        PersistentDataContainer malformedNested = malformedMeta.getPersistentDataContainer()
+            .get(Keys.DANK_INSTANCE, PersistentDataType.TAG_CONTAINER);
+        int[] counts = data.getAmounts().clone();
+        counts[0] = -1;
+        malformedNested.set(PersistentDankInstanceType.DANK_AMOUNTS, PersistentDataType.INTEGER_ARRAY, counts);
+        malformedMeta.getPersistentDataContainer().set(Keys.DANK_INSTANCE,
+            PersistentDataType.TAG_CONTAINER, malformedNested);
+        check(malformed.setItemMeta(malformedMeta), "invalid reserve control prepared");
+        byte[] malformedBefore = malformed.serializeAsBytes();
+        expectRuntime(() -> invoke(unload, malformed, 0, null, null));
+        check(Arrays.equals(malformedBefore, malformed.serializeAsBytes())
+            && Arrays.equals(before, original.serializeAsBytes()), "refused offers mutate neither source");
     }
 
     private ItemStack pack() {
