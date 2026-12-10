@@ -59,11 +59,17 @@ public class DankGUI extends ChestMenu {
     private final long packId;
     private final DankPack dankPack;
     private final Object menuGeneration;
+    private final boolean registryView;
 
     public DankGUI(DankPackInstance packInstance, ItemStack itemStack) {
+        this(packInstance, itemStack, false);
+    }
+
+    DankGUI(DankPackInstance packInstance, ItemStack itemStack, boolean registryView) {
         super("Dank Pack - Tier " + packInstance.getTier());
         this.packInstance = packInstance;
         this.itemStack = itemStack;
+        this.registryView = registryView;
         this.packId = packInstance.getId();
         this.menuGeneration = ConfigManager.getInstance().captureMenuGeneration();
         this.dankPack = (DankPack) SlimefunItem.getByItem(itemStack);
@@ -286,7 +292,9 @@ public class DankGUI extends ChestMenu {
 
     private boolean loadInstance(Player... players) {
         ConfigManager registry = ConfigManager.getInstance();
-        DankPackInstance current = registry != null && registry.isCurrentMenuGeneration(menuGeneration)
+        DankPackInstance current = registry != null && (registryView
+            ? registry.isCurrentRegistryPack(menuGeneration, this.itemStack)
+            : registry.isCurrentMenuGeneration(menuGeneration))
             ? DankPackAccess.loadExisting(this.itemStack, this.packId, registry::checkDankDeletion)
             : null;
         // Validate before any cursor or inventory mutation in these synchronous handlers.

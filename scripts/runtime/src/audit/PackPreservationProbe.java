@@ -601,6 +601,9 @@ public final class PackPreservationProbe extends JavaPlugin {
             && registry.checkDankDeletion(packIdLong), "paired native fixture has an empty owner slot and unused ID");
         ItemStack fixture = (ItemStack) invoke(prepare, source, packIdLong);
         inventory.setItem(5, fixture);
+        registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
+        registry.saveAll();
+        ordinaryRegistryViewGuards(inventory, registry, packIdLong);
         ItemStack physical = Objects.requireNonNull(inventory.getItem(5));
         byte[] before = physical.serializeAsBytes();
         registry.saveDankPack(physical);
@@ -778,6 +781,94 @@ public final class PackPreservationProbe extends JavaPlugin {
                 && Arrays.equals(newRegistry, Files.readAllBytes(disk)),
                 "retired same-ID menu action " + action + " refuses before player or registry mutation");
         }
+    }
+
+    /**
+     * A disposable same-ID stock change through the ordinary registry save
+     * path. Neither the old admin list nor its previously opened child view
+     * may use those old bytes. This is not a connected-player transfer test.
+     */
+    private void ordinaryRegistryViewGuards(Inventory inventory, ConfigManager registry, long packId) throws Throwable {
+        ItemStack original = Objects.requireNonNull(inventory.getItem(5));
+        byte[] before = original.serializeAsBytes();
+        Object generation = registry.captureMenuGeneration();
+        List<ItemStack> records = registry.getAllPacks();
+        int recordIndex = -1;
+        for (int i = 0; i < records.size(); i++) {
+            if (id(records.get(i)) == packId) recordIndex = i;
+        }
+        check(recordIndex >= 0 && recordIndex < 36, "ordinary stale admin fixture appears on first page");
+        ItemStack oldSnapshot = records.get(recordIndex).clone();
+        check(registry.isCurrentRegistryPack(generation, oldSnapshot),
+            "unchanged exact registry snapshot is admitted");
+        AdminGUI oldAdmin = new AdminGUI();
+        var constructor = DankGUI.class.getDeclaredConstructor(DankPackInstance.class, ItemStack.class, boolean.class);
+        constructor.setAccessible(true);
+        DankGUI oldChild = constructor.newInstance(DataTypeMethods.getCustom(oldSnapshot.getItemMeta(),
+            Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE), oldSnapshot.clone(), true);
+        Method memory = ConfigManager.class.getDeclaredMethod("migrationMemoryImage");
+        memory.setAccessible(true);
+        Path disk = DankTech2.getInstance().getDataFolder().toPath().resolve("dank_packs.yml");
+        byte[] beforeMemory = (byte[]) invokeOn(memory, registry);
+        byte[] beforeDisk = Files.readAllBytes(disk);
+        ItemStack changed = ItemStack.deserializeBytes(before);
+        ItemMeta meta = changed.getItemMeta();
+        PersistentDataContainer pack = Objects.requireNonNull(meta.getPersistentDataContainer().get(
+            Keys.DANK_INSTANCE, PersistentDataType.TAG_CONTAINER));
+        int[] amounts = Objects.requireNonNull(pack.get(PersistentDankInstanceType.DANK_AMOUNTS,
+            PersistentDataType.INTEGER_ARRAY)).clone();
+        amounts[0] = Math.addExact(amounts[0], 1);
+        pack.set(PersistentDankInstanceType.DANK_AMOUNTS, PersistentDataType.INTEGER_ARRAY, amounts);
+        meta.getPersistentDataContainer().set(Keys.DANK_INSTANCE, PersistentDataType.TAG_CONTAINER, pack);
+        check(changed.setItemMeta(meta), "ordinary same-ID count change prepared");
+        try {
+            inventory.setItem(5, changed);
+            ItemStack current = Objects.requireNonNull(inventory.getItem(5));
+            registry.saveDankPack(current);
+            registry.saveAll();
+            byte[] after = current.serializeAsBytes();
+            byte[] currentMemory = (byte[]) invokeOn(memory, registry);
+            byte[] currentDisk = Files.readAllBytes(disk);
+            check(registry.isCurrentMenuGeneration(generation) && !registry.checkDankDeletion(packId)
+                && !registry.isCurrentRegistryPack(generation, oldSnapshot)
+                && registry.isCurrentRegistryPack(generation, current),
+                "ordinary same-ID save retires only obsolete registry snapshots");
+            List<String> calls = new ArrayList<>();
+            Player rejected = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(),
+                new Class<?>[]{Player.class}, (proxy, api, args) -> {
+                    if (api.getName().equals("sendMessage") || api.getName().equals("closeInventory")) {
+                        calls.add(api.getName());
+                        return null;
+                    }
+                    throw new AssertionError("Obsolete registry view reached Player." + api.getName());
+                });
+            for (int action = 0; action < 5; action++) {
+                calls.clear();
+                switch (action) {
+                    case 0 -> click(oldAdmin, rejected, 9 + recordIndex, true, false);
+                    case 1 -> click(oldAdmin, rejected, 9 + recordIndex, false, false);
+                    case 2 -> oldChild.open(rejected);
+                    case 3 -> click(oldChild, rejected, 18, false, false);
+                    case 4 -> click(oldChild, rejected, 27, true, true);
+                    default -> throw new AssertionError("Unexpected registry-view action");
+                }
+                check(calls.contains("sendMessage") && calls.contains("closeInventory")
+                    && Arrays.equals(after, inventory.getItem(5).serializeAsBytes())
+                    && Arrays.equals(currentMemory, (byte[]) invokeOn(memory, registry))
+                    && Arrays.equals(currentDisk, Files.readAllBytes(disk)),
+                    "ordinary stale registry-view action " + action + " refuses before mutation");
+            }
+        } finally {
+            // Restore only our disposable count-change fixture before the separate
+            // numeric migration qualification; this is not a recovery algorithm.
+            inventory.setItem(5, ItemStack.deserializeBytes(before));
+            registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
+            registry.saveAll();
+        }
+        check(Arrays.equals(before, inventory.getItem(5).serializeAsBytes())
+            && Arrays.equals(beforeMemory, (byte[]) invokeOn(memory, registry))
+            && Arrays.equals(beforeDisk, Files.readAllBytes(disk)),
+            "ordinary stale-view fixture restored exactly before numeric transaction");
     }
 
     private static void expectIo(Checked action) throws Throwable {

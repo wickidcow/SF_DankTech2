@@ -431,6 +431,28 @@ public class ConfigManager {
         }
     }
 
+    /**
+     * A registry-origin recovery menu may use only the exact current record.
+     * An ordinary same-ID save can retire this snapshot without changing the
+     * migration generation. This does not establish physical-pack custody.
+     */
+    public boolean isCurrentRegistryPack(Object capturedGeneration, ItemStack captured) {
+        if (!isCurrentMenuGeneration(capturedGeneration) || captured == null
+                || captured.isEmpty() || captured.getAmount() != 1) {
+            return false;
+        }
+        try {
+            if (!(SlimefunItem.getByItem(captured) instanceof DankPack)) return false;
+            DankPackInstance value = DataTypeMethods.getCustom(captured.getItemMeta(),
+                Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+            return value != null && value.getLastUser() != null
+                && matchesRegistryMirror(Long.toString(value.getId()), value.getLastUser(),
+                    captured.serializeAsBytes());
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
     public void deletePack(long id) {
         dankPacks.set(String.valueOf(id), null);
     }

@@ -42,6 +42,12 @@ dank = (root / 'src/main/java/io/github/sefiraat/danktech2/core/DankGUI.java').r
 load_menu = dank.split('private boolean loadInstance(', 1)[1].split('private void saveInstance(', 1)[0]
 assert load_menu.index('isCurrentMenuGeneration(') < load_menu.index('DankPackAccess.loadExisting(')
 admin = (root / 'src/main/java/io/github/sefiraat/danktech2/core/AdminGUI.java').read_text()
-assert admin.index('isCurrentMenuGeneration(') < admin.index('AdminPackClone.replace(')
-assert admin.index('isCurrentMenuGeneration(') < admin.index('new DankGUI(')
+assert admin.index('isCurrentRegistryPack(') < admin.index('AdminPackClone.replace(')
+assert admin.index('isCurrentRegistryPack(') < admin.index('new DankGUI(')
+assert 'map(ItemStack::clone)' in admin and 'dank.clone(), true' in admin
+registry_view = manager.split('public boolean isCurrentRegistryPack(', 1)[1].split('public void deletePack(', 1)[0]
+assert registry_view.index('isCurrentMenuGeneration(') < registry_view.index('matchesRegistryMirror(')
+assert 'captured.serializeAsBytes()' in registry_view and 'catch (RuntimeException malformed)' in registry_view
+assert 'this(packInstance, itemStack, false);' in dank and 'registryView = registryView;' in dank
+assert load_menu.index('isCurrentRegistryPack(') < load_menu.index('DankPackAccess.loadExisting(')
 print('Pack registry initialization and staged-save boundaries passed.')

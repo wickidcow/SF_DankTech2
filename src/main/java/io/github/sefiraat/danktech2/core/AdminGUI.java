@@ -56,7 +56,7 @@ public class AdminGUI extends ChestMenu {
 
         ConfigManager registry = ConfigManager.getInstance();
         this.menuGeneration = registry.captureMenuGeneration();
-        this.itemStacks = registry.getAllPacks();
+        this.itemStacks = registry.getAllPacks().stream().map(ItemStack::clone).toList();
 
         maxPages = (int) Math.ceil(this.itemStacks.size() / 36D);
 
@@ -116,7 +116,7 @@ public class AdminGUI extends ChestMenu {
                 replaceExistingItem(9 + i, getDisplayDank(dank, dankPackInstance));
                 addMenuClickHandler(9 + i, (p, slot, item, action) -> {
                     ConfigManager registry = ConfigManager.getInstance();
-                    if (registry == null || !registry.isCurrentMenuGeneration(menuGeneration)) {
+                    if (registry == null || !registry.isCurrentRegistryPack(menuGeneration, dank)) {
                         p.sendMessage(LEGACY.deserialize(ThemeType.ERROR.getColor()
                             + "This Dank admin view is no longer current. Reopen it to continue."));
                         p.closeInventory();
@@ -138,7 +138,7 @@ public class AdminGUI extends ChestMenu {
                                 "Unable to deliver and register an admin Dank Pack clone", exception);
                         }
                     } else {
-                        DankGUI dankGUI = new DankGUI(dankPackInstance, dank);
+                        DankGUI dankGUI = new DankGUI(dankPackInstance, dank.clone(), true);
                         dankGUI.open(p);
                     }
                     return false;
