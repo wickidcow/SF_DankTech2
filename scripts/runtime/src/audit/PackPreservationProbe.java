@@ -604,6 +604,7 @@ public final class PackPreservationProbe extends JavaPlugin {
         registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
         registry.saveAll();
         ordinaryRegistryViewGuards(inventory, registry, packIdLong);
+        selectedSlotRegistryGuards(inventory, registry, packIdLong);
         ItemStack physical = Objects.requireNonNull(inventory.getItem(5));
         byte[] before = physical.serializeAsBytes();
         registry.saveDankPack(physical);
@@ -869,6 +870,86 @@ public final class PackPreservationProbe extends JavaPlugin {
             && Arrays.equals(beforeMemory, (byte[]) invokeOn(memory, registry))
             && Arrays.equals(beforeDisk, Files.readAllBytes(disk)),
             "ordinary stale-view fixture restored exactly before numeric transaction");
+    }
+
+    /** Actual native physical slot and registry; not connected-player or durable custody proof. */
+    private void selectedSlotRegistryGuards(Inventory inventory, ConfigManager registry, long packId) throws Throwable {
+        ItemStack original = Objects.requireNonNull(inventory.getItem(5)).clone();
+        byte[] before = original.serializeAsBytes();
+        Method select = ConfigManager.class.getDeclaredMethod("advanceSelectedSlot", Inventory.class, int.class, ItemStack.class);
+        select.setAccessible(true);
+        Method memory = ConfigManager.class.getDeclaredMethod("migrationMemoryImage");
+        memory.setAccessible(true);
+        Path disk = DankTech2.getInstance().getDataFolder().toPath().resolve("dank_packs.yml");
+        byte[] beforeMemory = (byte[]) invokeOn(memory, registry);
+        byte[] beforeDisk = Files.readAllBytes(disk);
+        Object generation = registry.captureMenuGeneration();
+        ItemStack unrelated = inventory.getItem(0);
+        byte[] unrelatedBytes = unrelated == null ? null : unrelated.serializeAsBytes();
+        try {
+            int previous = DataTypeMethods.getSelectedSlot(original);
+            int next = (previous + 1) % 9;
+            check((int) invokeOn(select, registry, inventory, 5, original.clone()) == next,
+                "ordinary selection publishes physical slot and registry mirror");
+            ItemStack current = Objects.requireNonNull(inventory.getItem(5));
+            byte[] after = current.serializeAsBytes();
+            check(DataTypeMethods.getSelectedSlot(current) == next && id(current) == packId
+                && registry.isCurrentRegistryPack(generation, current)
+                && !registry.isCurrentRegistryPack(generation, original),
+                "selected slot advances and previous registry snapshot retires");
+            ItemStack inverse = ItemStack.deserializeBytes(after);
+            ItemMeta meta = inverse.getItemMeta();
+            if (original.getItemMeta().getPersistentDataContainer().has(Keys.DANK_SELECTED_SLOT)) {
+                meta.getPersistentDataContainer().set(Keys.DANK_SELECTED_SLOT, PersistentDataType.INTEGER, previous);
+            } else {
+                meta.getPersistentDataContainer().remove(Keys.DANK_SELECTED_SLOT);
+            }
+            check(inverse.setItemMeta(meta) && Arrays.equals(before, inverse.serializeAsBytes()),
+                "selection inverse proves unchanged reserve, private PDC and outer metadata");
+            byte[] currentMemory = (byte[]) invokeOn(memory, registry);
+            check((int) invokeOn(select, registry, inventory, 5, original.clone()) == -1
+                && Arrays.equals(after, inventory.getItem(5).serializeAsBytes())
+                && Arrays.equals(currentMemory, (byte[]) invokeOn(memory, registry)),
+                "stale selection refused without mutation");
+            registry.saveAll();
+            YamlConfiguration persisted = YamlConfiguration.loadConfiguration(disk.toFile());
+            check(Arrays.equals(after, Objects.requireNonNull(persisted.getItemStack(packId + ".item")).serializeAsBytes()),
+                "ordinary save persists selected-slot mirror");
+            ItemStack malformed = current.clone();
+            ItemMeta malformedMeta = malformed.getItemMeta();
+            malformedMeta.getPersistentDataContainer().set(Keys.DANK_SELECTED_SLOT, PersistentDataType.INTEGER, -1);
+            check(malformed.setItemMeta(malformedMeta), "malformed selection fixture prepared");
+            inventory.setItem(5, malformed);
+            registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
+            byte[] malformedBefore = inventory.getItem(5).serializeAsBytes();
+            byte[] malformedMemory = (byte[]) invokeOn(memory, registry);
+            check((int) invokeOn(select, registry, inventory, 5, inventory.getItem(5)) == -1
+                && Arrays.equals(malformedBefore, inventory.getItem(5).serializeAsBytes())
+                && Arrays.equals(malformedMemory, (byte[]) invokeOn(memory, registry)),
+                "negative selection refused even when both copies agree");
+            // Wrong-typed selected metadata must not be silently replaced with an integer.
+            malformedMeta = malformed.getItemMeta();
+            malformedMeta.getPersistentDataContainer().set(Keys.DANK_SELECTED_SLOT, PersistentDataType.STRING, "foreign");
+            check(malformed.setItemMeta(malformedMeta), "wrong-typed selection fixture prepared");
+            inventory.setItem(5, malformed);
+            registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
+            byte[] wrongTypeBefore = inventory.getItem(5).serializeAsBytes();
+            byte[] wrongTypeMemory = (byte[]) invokeOn(memory, registry);
+            check((int) invokeOn(select, registry, inventory, 5, inventory.getItem(5)) == -1
+                && Arrays.equals(wrongTypeBefore, inventory.getItem(5).serializeAsBytes())
+                && Arrays.equals(wrongTypeMemory, (byte[]) invokeOn(memory, registry)),
+                "wrong-typed selection refused without replacing foreign metadata");
+            check(Arrays.equals(unrelatedBytes, inventory.getItem(0) == null ? null : inventory.getItem(0).serializeAsBytes()),
+                "selection leaves unrelated physical slot exact");
+        } finally {
+            inventory.setItem(5, ItemStack.deserializeBytes(before));
+            registry.saveDankPack(Objects.requireNonNull(inventory.getItem(5)));
+            registry.saveAll();
+        }
+        check(Arrays.equals(before, inventory.getItem(5).serializeAsBytes())
+            && Arrays.equals(beforeMemory, (byte[]) invokeOn(memory, registry))
+            && Arrays.equals(beforeDisk, Files.readAllBytes(disk)),
+            "selection fixture restored exactly before numeric transaction");
     }
 
     private static void expectIo(Checked action) throws Throwable {

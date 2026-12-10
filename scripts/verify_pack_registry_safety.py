@@ -50,4 +50,12 @@ assert registry_view.index('isCurrentMenuGeneration(') < registry_view.index('ma
 assert 'captured.serializeAsBytes()' in registry_view and 'catch (RuntimeException malformed)' in registry_view
 assert 'this(packInstance, itemStack, false);' in dank and 'registryView = registryView;' in dank
 assert load_menu.index('isCurrentRegistryPack(') < load_menu.index('DankPackAccess.loadExisting(')
+selection = manager.split('private int advanceSelectedSlot(', 1)[1].split('private static boolean sameNative(', 1)[0]
+assert selection.index('isCurrentRegistryPack(') < selection.index('inventory.setItem(slot, replacement)')
+assert selection.index('sameNative(inverse, before)') < selection.index('inventory.setItem(slot, replacement)')
+assert selection.index('inventory.setItem(slot, replacement)') < selection.index('dankPacks.set(key + ".item", ItemStack.deserializeBytes(after))')
+assert 'matchesRegistryMirror(key, user, before)' in selection and 'matchesRegistryMirror(key, user, after)' in selection
+assert 'saveAll(' not in selection and 'saveDankPack(' not in selection
+listener = (root / 'src/main/java/io/github/sefiraat/danktech2/listeners/PackListener.java').read_text()
+assert 'advanceSelectedSlot(player, heldItem)' in listener
 print('Pack registry initialization and staged-save boundaries passed.')

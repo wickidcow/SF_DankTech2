@@ -453,6 +453,104 @@ public class ConfigManager {
         }
     }
 
+    /**
+     * Ordinary selection, not a durable Doctor transaction. Require the actual
+     * hand and recovery mirror to agree; never choose a divergent stock copy.
+     */
+    public int advanceSelectedSlot(org.bukkit.entity.Player player, ItemStack expected) {
+        if (!Bukkit.isPrimaryThread() || player == null || !player.isOnline()) return -1;
+        var inventory = player.getInventory();
+        int slot = inventory.getHeldItemSlot();
+        if (slot < 0 || slot > 8) return -1;
+        try {
+            return advanceSelectedSlot(inventory, slot, expected);
+        } catch (RuntimeException malformed) {
+            DankTech2.getInstance().getLogger().log(Level.WARNING,
+                "Dank selected-slot preflight could not qualify the pack.", malformed);
+            return -1;
+        }
+    }
+
+    // Private physical-slot implementation also exercised by the native chest fixture.
+    private int advanceSelectedSlot(org.bukkit.inventory.Inventory inventory, int slot, ItemStack expected) {
+        Object generation = captureMenuGeneration();
+        if (!isCurrentRegistryPack(generation, expected) || slot < 0 || slot >= inventory.getSize()) return -1;
+        byte[] before = expected.serializeAsBytes();
+        if (!sameNative(inventory.getItem(slot), before)) return -1;
+        if (!(SlimefunItem.getByItem(expected) instanceof DankPack pack)) return -1;
+        var value = DataTypeMethods.getCustom(expected.getItemMeta(), Keys.DANK_INSTANCE, PersistentDankInstanceType.TYPE);
+        if (value == null || value.getTier() != pack.getTier() || pack.getSlots() < 1 || pack.getSlots() > 9
+                || value.getItems() == null || value.getItems().length != 9
+                || value.getAmounts() == null || value.getAmounts().length != 9) return -1;
+        String key = Long.toString(value.getId());
+        String user = value.getLastUser();
+
+        ItemStack replacement = ItemStack.deserializeBytes(before);
+        if (!sameNative(replacement, before)) return -1;
+        var meta = replacement.getItemMeta();
+        var data = meta.getPersistentDataContainer();
+        var type = org.bukkit.persistence.PersistentDataType.INTEGER;
+        boolean existed = data.has(Keys.DANK_SELECTED_SLOT);
+        if (existed && !data.has(Keys.DANK_SELECTED_SLOT, type)) return -1;
+        Integer selected = data.get(Keys.DANK_SELECTED_SLOT, type);
+        int current = selected == null ? 0 : selected;
+        if (current < 0 || current >= pack.getSlots()) return -1;
+        int next = (current + 1) % pack.getSlots();
+        if (existed && current == next) return next;
+        data.set(Keys.DANK_SELECTED_SLOT, type, next);
+        if (!replacement.setItemMeta(meta)) return -1;
+        byte[] after = replacement.serializeAsBytes();
+        ItemStack inverse = ItemStack.deserializeBytes(after);
+        if (!sameNative(inverse, after)) return -1;
+        var inverseMeta = inverse.getItemMeta();
+        var inverseData = inverseMeta.getPersistentDataContainer();
+        if (!Integer.valueOf(next).equals(inverseData.get(Keys.DANK_SELECTED_SLOT, type))) return -1;
+        if (existed) inverseData.set(Keys.DANK_SELECTED_SLOT, type, current);
+        else inverseData.remove(Keys.DANK_SELECTED_SLOT);
+        if (!inverse.setItemMeta(inverseMeta) || !sameNative(inverse, before)) return -1;
+        if (!isCurrentMenuGeneration(generation) || !matchesRegistryMirror(key, user, before)
+                || !sameNative(inventory.getItem(slot), before)) return -1;
+
+        // Explicit physical write: a slot read need not be a live ItemStack reference.
+        // Update only the previously qualified registry item, never its owner.
+        try {
+            inventory.setItem(slot, replacement);
+            if (!sameNative(inventory.getItem(slot), after)
+                    || !isCurrentMenuGeneration(generation) || !matchesRegistryMirror(key, user, before)) {
+                throw new IllegalStateException("Selected-slot physical readback or registry conflict");
+            }
+            dankPacks.set(key + ".item", ItemStack.deserializeBytes(after));
+            if (!matchesRegistryMirror(key, user, after)
+                    || !sameNative(inventory.getItem(slot), after)) {
+                throw new IllegalStateException("Selected-slot publication readback failed");
+            }
+            return next;
+        } catch (RuntimeException failure) {
+            // Restore only exact images of our own operation, never a third state.
+            try {
+                ItemStack physical = inventory.getItem(slot);
+                boolean mirrorBefore = matchesRegistryMirror(key, user, before);
+                boolean mirrorAfter = matchesRegistryMirror(key, user, after);
+                if (isCurrentMenuGeneration(generation) && (mirrorBefore || mirrorAfter)
+                        && (sameNative(physical, before) || sameNative(physical, after))) {
+                    if (sameNative(physical, after)) inventory.setItem(slot, ItemStack.deserializeBytes(before));
+                    if (sameNative(inventory.getItem(slot), before) && mirrorAfter) {
+                        dankPacks.set(key + ".item", ItemStack.deserializeBytes(before));
+                    }
+                }
+            } catch (RuntimeException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            DankTech2.getInstance().getLogger().log(Level.SEVERE,
+                "Dank selected-slot publication failed; inspect the physical pack and recovery mirror.", failure);
+            return -1;
+        }
+    }
+
+    private static boolean sameNative(ItemStack item, byte[] expected) {
+        return item != null && !item.isEmpty() && Arrays.equals(expected, item.serializeAsBytes());
+    }
+
     public void deletePack(long id) {
         dankPacks.set(String.valueOf(id), null);
     }
