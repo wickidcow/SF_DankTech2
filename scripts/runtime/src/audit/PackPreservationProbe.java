@@ -221,6 +221,11 @@ public final class PackPreservationProbe extends JavaPlugin {
             "actual pack registry written before clean shutdown");
     }
 
+    private static List<String> nativeImages(ItemStack[] contents) {
+        return Arrays.stream(contents).map(item -> item == null || item.isEmpty() ? null
+            : Base64.getEncoder().encodeToString(item.serializeAsBytes())).toList();
+    }
+
     private void pendingOrdinarySave(ConfigManager registry, ItemStack maximumIdPack) throws Throwable {
         Path data = Path.of("plugins/DankTech2");
         Path disk = data.resolve("dank_packs.yml");
@@ -231,9 +236,45 @@ public final class PackPreservationProbe extends JavaPlugin {
         ItemStack dirty = (ItemStack) invoke(prepare, maximumIdPack, fixtureId);
         registry.saveDankPack(dirty);
         check(!registry.checkDankDeletion(fixtureId), "pending-save fixture has a dirty in-memory registry");
+        // Construct a real registered crafter menu before the receipt appears.
+        var preset = me.mrCookieSlime.Slimefun.api.inventory.BlockMenuPreset.getPreset("DK2_CRAFTER_1");
+        check(preset != null, "native registered Dank Crafter menu preset");
+        var machine = new me.mrCookieSlime.Slimefun.api.inventory.BlockMenu(
+            preset, Bukkit.getWorlds().get(0).getSpawnLocation());
+        // A complete valid tier-one recipe would consume all nine inputs if
+        // the recovery gate were accidentally removed. Do not execute it.
+        ItemStack[] recipe = Objects.requireNonNull(SlimefunItem.getById("DK2_PACK_1")).getRecipe();
+        int[] recipeSlots = {10, 11, 12, 19, 20, 21, 28, 29, 30};
+        for (int i = 0; i < recipeSlots.length; i++) {
+            machine.replaceExistingItem(recipeSlots[i], recipe[i].clone());
+        }
+        check(machine.getItemInSlot(25) == null, "pending craft fixture has empty output");
+        List<String> machineBefore = nativeImages(machine.getContents());
+        List<String> memoryBefore = nativeImages(registry.getAllPacks().toArray(ItemStack[]::new));
+        check(registry.isCurrentMenuGeneration(registry.captureMenuGeneration()),
+            "machine admission is clear before pending evidence");
         Path pending = Files.createDirectory(data.resolve("doctor-pack-migration-pending"));
         byte[] evidenceBytes = new byte[]{68, 75, 82, 49, 0, 7};
         Path receipt = Files.write(pending.resolve("dirty-save.receipt"), evidenceBytes);
+        // Invoke the actual registered ticker and menu callback, not just the shared gate.
+        // Throw on any world/player access: the gate must run before either operation.
+        var unloader = SlimefunItem.getById("DK2_UNLOADER_1");
+        check(unloader != null && unloader.getBlockTicker() != null, "native registered Dank Unloader ticker");
+        var blocked = (org.bukkit.block.Block) Proxy.newProxyInstance(
+            org.bukkit.block.Block.class.getClassLoader(), new Class<?>[]{org.bukkit.block.Block.class},
+            (proxy, call, args) -> { throw new AssertionError("Pending unloader accessed block: " + call.getName()); });
+        unloader.getBlockTicker().tick(blocked, unloader, null);
+        check(true, "pending receipt blocks registered unloader before block access");
+        Player noPlayer = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+            (proxy, call, args) -> { throw new AssertionError("Pending crafter accessed player: " + call.getName()); });
+        boolean allowed = machine.getMenuClickHandler(23).onClick(noPlayer, 23,
+            machine.getItemInSlot(23), new ClickAction(false, false));
+        check(!allowed && machineBefore.equals(nativeImages(machine.getContents())),
+            "pending receipt blocks registered crafter with all physical menu items exact");
+        check(memoryBefore.equals(nativeImages(registry.getAllPacks().toArray(ItemStack[]::new)))
+            && Arrays.equals(original, Files.readAllBytes(disk))
+            && Arrays.equals(evidenceBytes, Files.readAllBytes(receipt)),
+            "pending machine actions preserve registry memory, disk and receipt exact");
         registry.saveAll();
         check(Arrays.equals(original, Files.readAllBytes(disk)), "pending evidence blocks dirty ordinary registry save");
         check(Arrays.equals(evidenceBytes, Files.readAllBytes(receipt)), "ordinary save leaves pending evidence exact");

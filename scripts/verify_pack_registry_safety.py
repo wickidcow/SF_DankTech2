@@ -58,4 +58,10 @@ assert 'matchesRegistryMirror(key, user, before)' in selection and 'matchesRegis
 assert 'saveAll(' not in selection and 'saveDankPack(' not in selection
 listener = (root / 'src/main/java/io/github/sefiraat/danktech2/listeners/PackListener.java').read_text()
 assert 'advanceSelectedSlot(player, heldItem)' in listener
+for machine_name, entry, first_read in (
+        ('DankUnloader', 'public void tick(', 'BlockStorage.getInventory(block)'),
+        ('DankCrafter', 'menu.addMenuClickHandler(CRAFT_SLOT, (player, slot, item, action) -> {', 'menu.getItemInSlot(OUTPUT_SLOT)')):
+    machine = (root / ('src/main/java/io/github/sefiraat/danktech2/slimefun/machines/' + machine_name + '.java')).read_text()
+    body = machine.split(entry, 1)[1]
+    assert body.index('registry.isCurrentMenuGeneration(registry.captureMenuGeneration())') < body.index(first_read)
 print('Pack registry initialization and staged-save boundaries passed.')
