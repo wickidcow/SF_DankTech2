@@ -263,7 +263,9 @@ public final class PackPreservationProbe extends JavaPlugin {
         var blocked = (org.bukkit.block.Block) Proxy.newProxyInstance(
             org.bukkit.block.Block.class.getClassLoader(), new Class<?>[]{org.bukkit.block.Block.class},
             (proxy, call, args) -> { throw new AssertionError("Pending unloader accessed block: " + call.getName()); });
-        unloader.getBlockTicker().tick(blocked, unloader, null);
+        // Select the legacy Config override implemented by DankUnloader, not the universal no-op.
+        unloader.getBlockTicker().tick(blocked, unloader,
+            (me.mrCookieSlime.CSCoreLibPlugin.Configuration.Config) null);
         check(true, "pending receipt blocks registered unloader before block access");
         Player noPlayer = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
             (proxy, call, args) -> { throw new AssertionError("Pending crafter accessed player: " + call.getName()); });
